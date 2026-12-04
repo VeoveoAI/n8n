@@ -12,6 +12,7 @@ import type { ActionEvent, Attachment, Thread, Author, Message } from 'chat';
 import type { Logger } from 'n8n-workflow';
 import { UserError } from '@n8n/errors';
 
+import type { AgentChatAttachment } from '../entities/agent-chat-attachment.entity';
 import type { ChatInstance } from './chat-integration.service';
 import type { NormalizeComponentsContext, SuspendComponent } from './component-mapper';
 import type { IntegrationErrorCode } from './integration-error-codes';
@@ -22,6 +23,7 @@ import {
 	resolveIntegrationContextQueryDefinitions,
 } from './integration-tool-definitions';
 import type {
+	ConversationToolName,
 	IntegrationAction,
 	IntegrationActionDefinition,
 	IntegrationActionParams,
@@ -29,6 +31,7 @@ import type {
 	IntegrationContextQuery,
 	IntegrationContextQueryDefinition,
 	IntegrationContextQueryParams,
+	IntegrationMessageContext,
 	IntegrationPlatformMessageContext,
 	ReplyExpectation,
 } from './integration-tools';
@@ -291,6 +294,15 @@ export abstract class AgentChatIntegration {
 	/** Credential types accepted by the frontend selector. */
 	abstract readonly credentialTypes: string[];
 
+	/**
+	 * Credential types that this channel entry accepts. Connect and publish
+	 * validation check the credential against them. Override it when the
+	 * channel settings decide the type.
+	 */
+	acceptedCredentialTypes(_integration: AgentIntegrationConfig): string[] {
+		return this.credentialTypes;
+	}
+
 	// ---------------------------------------------------------------------------
 	// FE display metadata — shown in the trigger-picker and integration cards.
 	// Localizable copy (help text, connected confirmation) lives in the FE i18n
@@ -363,6 +375,16 @@ export abstract class AgentChatIntegration {
 	/** Side-effecting actions exposed through the generated integration action tool. */
 	get actions(): IntegrationAction[] {
 		return this.actionToolDefinitions.map((definition) => definition.name);
+	}
+
+	/**
+	 * Eager conversation tools use the channel's existing action handlers.
+	 * New channels declare the silence action to opt in.
+	 */
+	get conversationTools(): ConversationToolName[] {
+		const tools: ConversationToolName[] = [];
+		if (this.actions.includes('do_not_respond')) tools.push('do_not_respond');
+		return tools;
 	}
 
 	/**
@@ -593,6 +615,17 @@ export abstract class AgentChatIntegration {
 	}
 
 	/**
+	 * Refuses a send to a recipient that the run may not message. Return the
+	 * reason in words the agent can act on, or undefined to allow the send.
+	 */
+	checkActionRecipient?(params: {
+		action: IntegrationAction;
+		input: Record<string, unknown>;
+		resourceId?: string;
+		currentMessageContext?: IntegrationMessageContext;
+	}): string | undefined;
+
+	/**
 	 * Explains a failed send in words the agent can act on, for errors where the
 	 * platform message alone gives the model nothing to do next. Return
 	 * undefined to keep the default error.
@@ -704,6 +737,12 @@ export abstract class AgentChatIntegration {
 		thread: Thread<unknown, unknown>;
 		message: Message<unknown>;
 	}): Promise<Attachment[]>;
+
+	/**
+	 * Puts a user ID given to `send_dm` into the form the platform uses for
+	 * inbound messages, so one person always maps to one thread and session.
+	 */
+	normalizeUserId?(userId: string): string;
 
 	/**
 	 * Optional per-message reply policy (see `ReplyExpectation`).
@@ -820,6 +859,8 @@ export interface PlatformActionParams
 	extends Omit<IntegrationActionParams, 'awaitResponse' | 'runId' | 'toolCallId'> {
 	/** `undefined` only for integrations with `requiresChatInstance === false`. */
 	chat: ChatInstance | undefined;
+	/** The files of `input.fileIds`, after the read check. Set only for integrations with `requiresChatInstance === false`. */
+	files?: AgentChatAttachment[];
 }
 
 /**

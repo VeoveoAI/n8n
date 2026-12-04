@@ -1,4 +1,4 @@
-import { Service } from '@n8n/di';
+import { Container, Service } from '@n8n/di';
 import type { SeededSteps, StartExecutionRequest } from '@n8n/engine';
 import {
 	ConflictError,
@@ -10,6 +10,7 @@ import {
 import type {
 	INode,
 	INodeExecutionData,
+	IPinData,
 	IWorkflowBase,
 	IWorkflowExecutionDataProcess,
 	WorkflowExecuteMode,
@@ -186,6 +187,11 @@ export class EngineV2Dispatcher {
 		let prepared: PreparedStart;
 		try {
 			this.assertAvailable();
+			// Before the plan: the planner cannot plan a tool run, and its error
+			// would hide the real cause.
+			if (data.agentRequest !== undefined) {
+				throw new NotImplementedError('Engine v2 cannot run a workflow as an AI tool yet.');
+			}
 
 			// A partial run, or one with pinned data, is planned here: the data plane
 			// gets a graph trimmed to what runs, plus the steps it records as done.
@@ -202,6 +208,15 @@ export class EngineV2Dispatcher {
 		}
 
 		const { executionId, request } = prepared;
+		try {
+			await this.subscribeToLifecycleEvents(executionId, data);
+		} catch (error) {
+			// No run exists yet, so the trigger's files belong to no one.
+			this.pushRegistry.release(executionId);
+			await this.payloadFiles.discard(fired.outputs);
+			throw error;
+		}
+
 		try {
 			await this.proxy.startExecution(request);
 		} catch (error) {
@@ -234,8 +249,8 @@ export class EngineV2Dispatcher {
 			triggerName: trigger.name,
 			triggerOutputs: trigger.outputs,
 			allowNonTriggerRoot: plan !== undefined,
+			pinData: this.resolvePinData(data),
 		});
-		// One pass per node: a planned run seeds nothing inside a loop yet.
 		const seededSteps = await this.toSeededSteps(plan);
 
 		const executionId = data.engineV2ExecutionId ?? createExecutionIdV2();
@@ -295,6 +310,30 @@ export class EngineV2Dispatcher {
 		});
 	}
 
+	/** v1's `resolvePinData`: a production run ignores pinned data. */
+	private resolvePinData(data: IWorkflowExecutionDataProcess): IPinData | undefined {
+		if (!['manual', 'evaluation'].includes(data.executionMode)) return undefined;
+		return data.pinData ?? data.workflowData.pinData;
+	}
+
+	/**
+	 * An editor that watches the run shows its progress from lifecycle events.
+	 * The events are not replayed, so the subscription must be active before the
+	 * run starts. The subscription ends with the push session.
+	 */
+	private async subscribeToLifecycleEvents(
+		executionId: string,
+		data: IWorkflowExecutionDataProcess,
+	): Promise<void> {
+		if (!data.pushRef) return;
+
+		// Lazily imported: the subscriptions belong to the engine-v2 module.
+		const { EngineV2LifecycleSubscriptions } = await import(
+			'@/modules/engine-v2/engine-lifecycle-event-subscriptions.js'
+		);
+		await Container.get(EngineV2LifecycleSubscriptions).subscribe(executionId);
+	}
+
 	/** v1's `getExecutionStartNode`: the one case where it honours the editor's start nodes. */
 	private startsAtPinnedNode(data: IWorkflowExecutionDataProcess): boolean {
 		if (data.runData !== undefined || data.triggerToStartFrom?.data !== undefined) return false;
@@ -326,10 +365,6 @@ export class EngineV2Dispatcher {
 			throw new NotImplementedError(
 				'Engine v2 cannot start a run at a pinned node yet. Run the workflow from the trigger instead.',
 			);
-		}
-
-		if (data.agentRequest !== undefined) {
-			throw new NotImplementedError('Engine v2 cannot run a workflow as an AI tool yet.');
 		}
 
 		// `WorkflowRunner.run` returns through the v2 branch before it establishes the
@@ -398,8 +433,13 @@ export class EngineV2Dispatcher {
 		if (!plan) return undefined;
 		// Lazily imported, as in `toEngineWorkflowPayload`.
 		const { toStepOutputs } = await import('@n8n/node-engine-compatibility');
-		return Object.fromEntries(
-			plan.seeded.map(({ nodeId, outputs }) => [nodeId, [toStepOutputs(outputs)]]),
-		);
+		// One entry per node, its passes in iteration order; the planner numbers
+		// them from 0 without gaps. A null prototype: a node id such as
+		// `constructor` must land on its own key.
+		const byNode: SeededSteps = Object.create(null);
+		for (const { nodeId, iteration, outputs } of plan.seeded) {
+			(byNode[nodeId] ??= [])[iteration] = toStepOutputs(outputs);
+		}
+		return byNode;
 	}
 }

@@ -3,7 +3,7 @@
 This fork carries Veoveo changes on the `veoveo` branch over an upstream n8n release
 (`upstream` = `https://github.com/n8n-io/n8n`).
 
-- Current upstream base: release `n8n@2.48.7` (`86dff76e10`).
+- Current upstream base: release `n8n@2.50.6` (`cd5d25baeedc2093e494ca3f59d9461950f6209c`).
 - Each change is the smallest one that closes a verified gap. Changes stay in this fork;
   they are not offered upstream.
 - Update this file whenever a fork change is added, changed or retired.
@@ -38,7 +38,7 @@ This fork carries Veoveo changes on the `veoveo` branch over an upstream n8n rel
   directory, `{N8N_SANDBOX_SERVICE_HOMES}/{sandbox id}`. `getSandboxHome` and
   `getPromptWorkspaceRoot` take the sandbox's id for it. The n8n-sandbox adapter's
   instructions and working directory, Instance AI's prompt root (the thread's sandbox
-  id, `buildThreadScopedSandboxUuid`) and the agents module's sandbox and knowledge
+  id, `buildThreadScopedSandboxUuid`) and the agents module's sandbox and the knowledge module's mirror
   paths pass the id. Instance AI's prompt root is upstream's `PORTABLE_WORKSPACE_ROOT`
   (`/home/user/workspace`) for every provider; with the n8n-sandbox provider it is
   `getPromptWorkspaceRoot`'s, the same path while the variable is unset.
@@ -113,18 +113,18 @@ This fork carries Veoveo changes on the `veoveo` branch over an upstream n8n rel
   servers' skills and instructions.
 - Approval: `load_skill` (`skills/tools.ts`) asks before it loads a skill that is not
   pre-approved, or reads one of its files, through the agents' approval gate. A session
-  approval binds to the skill's id, so it ends when the file set changes, and an active
-  skill whose id is no longer listed drops out. `ApprovalConfig` gains `grantKey` (the
+  approval binds to the skill's id, so it ends when the file set changes, and the origin stays bound to that exact file set. `ApprovalConfig` gains `grantKey` (the
   grant a session approval records; `null` offers none) and passes the tool context to
   `needsApprovalFn`.
 - The gate: while a skill that is not pre-approved is active, `workspace_execute_command`
   asks before each call, with no session approval (`gateCommandsForMcpSkills`, applied in
-  `Agent.build`). The tool context's `activeSkillIds()` reports the run's active skills.
+  `Agent.build`). The tool context's `activeSkillIds()` reads upstream's `detectLoadedSkills` from
+  the model-visible messages at the time of each call. No separate active-skill store
+  is introduced.
 - Framing: an MCP skill's body reaches the model inside `<mcp_skill server uri>`, which
   says it comes from that server and is not part of the instructions, with a
-  `[Skill origin: …]` line; the catalog lists its origin. MCP skills stay out of the
-  trusted `<active_skills>` block: a skill that falls back to the system prompt goes to
-  `<active_mcp_skills>`.
+  `[Skill origin: …]` line. The catalog lists its origin. The body is an ordinary
+  upstream `load_skill` tool result. It is not inserted into a trusted system block.
 - `combineRuntimeSkillSources` (`skills/registry.ts`) adds a lazy source to a source; the
   base wins on an id or name, so MCP skills never shadow the Assistant's own.
 - The Assistant (`packages/@n8n/instance-ai`): `McpClientManager.getSkillsAndInstructions`
@@ -182,6 +182,16 @@ This fork carries Veoveo changes on the `veoveo` branch over an upstream n8n rel
 
 ## Updates
 
+- **2026-12-03, 2.48.7 to 2.50.6.** The five carried features were replayed on the exact
+  release. For this update, a forward merge retained the published fork line; its
+  complete tree was compared with the independently replayed tree. Keep the upstream lazy MCP imports, skill load/unload behavior,
+  and environment-owned configuration. The new Assistant lease carries its own
+  native sandbox id to the prompt; the older Instance AI uses its original scheme.
+  Knowledge mirror paths follow the new upstream module. The removed `ActiveSkills`
+  class is not restored. A regression checks the command gate against actual native
+  message-based loaded ids. The fork has no new platform service or credential path. Run the existing focused regressions and the real restricted-role
+  schema startup check before adopting the built image.
+
 - **2026-11-19, 2.46.0 to 2.48.5** (branch `veoveo-sync-2.48.5`; `veoveo/…` cannot be
   created beside `veoveo`). Each change replayed as one commit:
   - The schema check and the environment-managed settings applied unchanged.
@@ -206,6 +216,18 @@ This fork carries Veoveo changes on the `veoveo` branch over an upstream n8n rel
   leave `pnpm-lock.yaml` as it was. Upstream's image moved to its own Node 26.13.0 build
   with a V8 patch (#44351); the fork's Debian image stays on the official Node images and
   takes Node 26.13.1, the 2026-11-11 security release that upstream does not pin yet.
+
+## Debian Build
+
+`docker/images/n8n/Dockerfile.veoveo` builds the Debian trixie image consumed by
+Veoveo. Its base images pin Node 26.13.1 by digest. In a clean source checkout, run
+`pnpm install --frozen-lockfile`, `node scripts/build-n8n.mjs`, then
+`node scripts/napi-gnu.mjs .` before building that Dockerfile from the repository
+root with `--build-arg N8N_VERSION=2.50.6`. The helper installs the GNU native
+bindings at their wrapper versions, checked against the lockfile integrity. The
+Docker build rebuilds SQLite, isolated-vm and Kafka against the same Debian Node
+ABI and retains the existing GraphicsMagick restrictions. This recipe does not
+change upstream's published image targets.
 
 ## Configuration, Not Changes
 

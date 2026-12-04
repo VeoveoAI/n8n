@@ -2,7 +2,7 @@ import type { Logger } from '@n8n/backend-common';
 import type { EventService } from '@n8n/backend-services';
 import { mockInstance, mockLogger } from '@n8n/backend-test-utils';
 import { GlobalConfig, MemoryGuardConfig } from '@n8n/config';
-import type { ExecutionRepository, User, WorkflowEntity, WorkflowRepository } from '@n8n/db';
+import type { User, WorkflowEntity, WorkflowRepository } from '@n8n/db';
 import type { WorkflowExecuteAfterContext } from '@n8n/decorators';
 import { Container } from '@n8n/di';
 import type {
@@ -187,7 +187,7 @@ describe('MemoryGuardService', () => {
 		productionHold = new ProductionHold(mock<EventService>());
 		concurrencyControl = new ConcurrencyControlService(
 			mockLogger(),
-			mock<ExecutionRepository>(),
+			mock(),
 			mock<Telemetry>(),
 			mock<EventService>(),
 			globalConfig,
@@ -960,7 +960,7 @@ describe('MemoryGuardService', () => {
 
 			await stopOnce('3');
 
-			expect(deactivateWorkflowAsSystem).toHaveBeenCalledWith('repeat');
+			expect(deactivateWorkflowAsSystem).toHaveBeenCalledWith('repeat', 'memory-guard');
 			expect(mailer.notifyWorkflowAutodeactivated).toHaveBeenCalledWith(
 				expect.objectContaining({ reason: 'memory-pressure' }),
 			);
@@ -1000,7 +1000,7 @@ describe('MemoryGuardService', () => {
 
 			await stopOnce('4');
 
-			expect(deactivateWorkflowAsSystem).toHaveBeenCalledWith('repeat');
+			expect(deactivateWorkflowAsSystem).toHaveBeenCalledWith('repeat', 'memory-guard');
 			expect(mailer.notifyWorkflowAutodeactivated).toHaveBeenCalled();
 		});
 
@@ -1058,7 +1058,7 @@ describe('MemoryGuardService', () => {
 
 			await stopOnce('1');
 
-			expect(deactivateWorkflowAsSystem).toHaveBeenCalledWith('repeat');
+			expect(deactivateWorkflowAsSystem).toHaveBeenCalledWith('repeat', 'memory-guard');
 		});
 
 		it('should not count stops of manual executions', async () => {
@@ -1131,7 +1131,7 @@ describe('MemoryGuardService', () => {
 				expect.stringContaining('(hold-limit)'),
 				expect.stringContaining('(hold-limit)'),
 			]);
-			expect(deactivateWorkflowAsSystem).toHaveBeenCalledWith('repeat');
+			expect(deactivateWorkflowAsSystem).toHaveBeenCalledWith('repeat', 'memory-guard');
 		});
 
 		it('should not count a stop when a successful execution of the workflow ends during it', async () => {
@@ -1181,7 +1181,7 @@ describe('MemoryGuardService', () => {
 			endLookup();
 			await vi.advanceTimersByTimeAsync(0);
 
-			expect(deactivateWorkflowAsSystem).toHaveBeenCalledWith('repeat');
+			expect(deactivateWorkflowAsSystem).toHaveBeenCalledWith('repeat', 'memory-guard');
 		});
 
 		it('should start the count again after a successful execution of the workflow', async () => {
@@ -1213,7 +1213,7 @@ describe('MemoryGuardService', () => {
 
 			await stopOnce('3');
 
-			expect(deactivateWorkflowAsSystem).toHaveBeenCalledWith('repeat');
+			expect(deactivateWorkflowAsSystem).toHaveBeenCalledWith('repeat', 'memory-guard');
 		});
 	});
 

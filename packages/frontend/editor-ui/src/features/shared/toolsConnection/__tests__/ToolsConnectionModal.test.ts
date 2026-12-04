@@ -548,6 +548,17 @@ describe('ToolsConnectionModal', () => {
 			expect(queryByTestId('tab-global')).toBeNull();
 		});
 
+		it('keeps recommended items out of the all tab', () => {
+			const { getByTestId } = renderWith({
+				items: [skill('tone', 'project'), skill('humanizer', 'recommended')],
+				categories: [...SKILL_CATEGORIES, 'recommended'],
+				hideEmptyCategories: true,
+			});
+
+			expect(getByTestId('tab-all').textContent).toContain('All (1)');
+			expect(getByTestId('tab-recommended').textContent).toContain('Recommended (1)');
+		});
+
 		it('hides the tab strip when only the all tab is left', () => {
 			const empty = renderWith({
 				items: [],
@@ -778,14 +789,25 @@ describe('ToolsConnectionModal', () => {
 		});
 	});
 
-	it('feeds every flattened row through to the scroller', async () => {
+	it('feeds every flattened row through to the scroller', () => {
 		const items = makeLargeMcpList(300);
-		const { getAllByTestId } = renderWith({ items, categories: ['mcp'] });
-
-		await waitFor(() => {
-			const rendered = getAllByTestId('tools-connection-row');
-			expect(rendered.length).toBe(300);
+		const { getAllByTestId } = renderModal({
+			props: { open: true, items, categories: ['mcp'] },
+			pinia: createTestingPinia(),
+			// Check the full list without mounting hundreds of row component trees.
+			global: {
+				stubs: {
+					ToolRow: {
+						props: ['item'],
+						template: '<div data-test-id="tools-connection-row">{{ item.title }}</div>',
+					},
+				},
+			},
 		});
+
+		expect(getAllByTestId('tools-connection-row').map((row) => row.textContent)).toEqual(
+			items.map((item) => item.title),
+		);
 	});
 
 	it('shows a loading screen instead of the list while loading', async () => {

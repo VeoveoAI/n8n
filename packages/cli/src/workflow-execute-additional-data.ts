@@ -4,10 +4,15 @@ import type { PushMessage, PushType } from '@n8n/api-types';
 import { Logger, ModuleRegistry } from '@n8n/backend-common';
 import { SsrfProtectionService } from '@n8n/backend-network';
 import {
+	CodeExecutionBackend,
 	EventService,
+	ExecutionLedger,
 	UrlService,
 	RuntimeCredentialProxyService,
+	toEndedFactsFromRun,
 	WorkflowPublishedDataService,
+	toCodeTaskRequest,
+	WorkflowVersionedSettingsService,
 } from '@n8n/backend-services';
 import { ExecutionsConfig, GlobalConfig, SsrfProtectionConfig, WorkflowsConfig } from '@n8n/config';
 import { Time } from '@n8n/constants';
@@ -22,25 +27,24 @@ import {
 } from 'n8n-core';
 import type {
 	AiEvent,
-	EnvProviderState,
 	ExecuteAgentData,
 	ExecuteAgentInvocationContext,
 	ExecuteAgentSource,
 	ExecuteAgentWorkflowContext,
 	ExecuteWorkflowData,
 	ExecuteWorkflowOptions,
+	ExecutionBlockedReason,
 	ExecutionError,
 	ExecutionStatus,
 	IDataObject,
 	IExecuteData,
-	IExecuteFunctions,
+	IWorkflowExecutionTelemetryMetadata,
 	IExecuteWorkflowInfo,
 	INode,
 	INodeExecutionData,
 	INodeParameters,
 	IRun,
 	IRunExecutionData,
-	ITaskDataConnections,
 	IWorkflowBase,
 	IWorkflowExecuteAdditionalData,
 	IWorkflowExecutionDataProcess,
@@ -66,6 +70,7 @@ import type { WorkflowAgentRunOptions } from './modules/agents/agent-workflow-ex
 import { createWorkflowAgentStreamObserver } from './modules/agents/workflow-agent-stream';
 
 import { ActiveExecutions } from '@/active-executions';
+import { BinaryDataAccessService } from '@/binary-data/binary-data-access.service';
 import { CredentialsHelper } from '@/credentials-helper';
 import { PreExecuteBlockedError } from '@/errors/pre-execute-blocked.error';
 import type { AiEventPayload } from '@/events/maps/ai.event-map';
@@ -81,7 +86,6 @@ import {
 import type { UpdateExecutionPayload } from '@/interfaces';
 import { NodeTypes } from '@/node-types';
 import { Push } from '@/push';
-import { TaskRequester } from '@/task-runners/task-managers/task-requester';
 import { findSubworkflowStart } from '@/utils';
 import { buildSubWorkflowError } from '@/utils/sub-workflow-error';
 import * as WorkflowHelpers from '@/workflow-helpers';
@@ -92,6 +96,7 @@ export function getRunData(
 	workflowData: IWorkflowBase,
 	inputData?: INodeExecutionData[],
 	parentExecution?: RelatedExecution,
+	binaryDataAccess?: string[],
 ): IWorkflowExecutionDataProcess {
 	const mode = 'integrated';
 
@@ -116,6 +121,7 @@ export function getRunData(
 	});
 
 	const runExecutionData = createRunExecutionData({
+		binaryDataAccess,
 		executionData: {
 			nodeExecutionStack,
 		},
@@ -123,6 +129,7 @@ export function getRunData(
 	});
 
 	return {
+		binaryDataAccess,
 		executionMode: mode,
 		executionData: runExecutionData,
 		workflowData,
@@ -230,6 +237,10 @@ export async function getPublishedWorkflowData(
 			versionId: publishedData.publishedVersion.versionId,
 			nodes: publishedData.publishedVersion.nodes,
 			connections: publishedData.publishedVersion.connections,
+			settings: Container.get(WorkflowVersionedSettingsService).forPublishedRun(
+				publishedData.workflow.settings,
+				publishedData.publishedVersion,
+			),
 		};
 	}
 
@@ -251,6 +262,10 @@ export async function getPublishedWorkflowData(
 			versionId: workflowData.activeVersion.versionId,
 			nodes: workflowData.activeVersion.nodes,
 			connections: workflowData.activeVersion.connections,
+			settings: Container.get(WorkflowVersionedSettingsService).forPublishedRun(
+				workflowData.settings,
+				workflowData.activeVersion,
+			),
 		};
 	}
 
@@ -343,13 +358,16 @@ export async function executeWorkflow(
 				));
 
 	const runData =
-		options.loadedRunData ?? getRunData(workflowData, options.inputData, options.parentExecution);
+		options.loadedRunData ??
+		getRunData(workflowData, options.inputData, options.parentExecution, options.binaryDataAccess);
 
 	if (runData.executionData) {
 		runData.executionData.subWorkflowOutput ??= getSubWorkflowOutputPolicy(
 			workflowData.nodes,
 			options.returnLastRunOnly ?? false,
 		);
+		runData.executionData.rootExecutionMode ??=
+			additionalData.rootExecutionMode ?? options.executionMode;
 	}
 
 	try {
@@ -362,13 +380,13 @@ export async function executeWorkflow(
 		throw PreExecuteBlockedError.unwrap(error);
 	}
 
-	const executionId = await activeExecutions.add(runData);
-
 	const { OwnershipService } = await import('@/services/ownership.service.js');
 	const { projectId, projectName } = await getWorkflowProjectDetailsSafe(
 		Container.get(OwnershipService),
 		workflowData.id,
 	);
+
+	const executionId = await activeExecutions.add({ ...runData, projectId });
 
 	Container.get(EventService).emit('workflow-executed', {
 		user: additionalData.userId ? { id: additionalData.userId } : undefined,
@@ -648,8 +666,8 @@ async function startExecution(
 		);
 
 	let hooks: ExecutionLifecycleHooks | undefined;
-	let callerAllowed = false;
-	let credentialChecksPassed = false;
+	// Why the run stopped, while no node of the sub-workflow can have run.
+	let blockedReason: ExecutionBlockedReason | undefined = 'startFailed';
 
 	let data;
 	try {
@@ -660,12 +678,18 @@ async function startExecution(
 		 */
 		await executionRepository.setRunning(executionId);
 
+		// The hooks read this object when the run ends, so the credential check
+		// below can still fill it in.
+		const telemetryMetadata: IWorkflowExecutionTelemetryMetadata = {};
 		hooks = getLifecycleHooksForSubExecutions(
 			runData.executionMode,
 			executionId,
 			workflowData,
 			additionalData.userId,
 			options.parentExecution,
+			undefined,
+			undefined,
+			telemetryMetadata,
 		);
 
 		// The original mode of the whole run tree: a sub-workflow's own
@@ -674,13 +698,14 @@ async function startExecution(
 		const rootExecutionMode = additionalData.rootExecutionMode ?? options.executionMode;
 
 		// A refused caller must not start executions in this workflow's project.
+		blockedReason = 'policy';
 		await Container.get(SubworkflowPolicyChecker).check(
 			workflow,
 			options.parentWorkflowId,
 			options.node,
 			additionalData.userId,
 		);
-		callerAllowed = true;
+		blockedReason = 'credentialAccess';
 
 		if (isInlineSubworkflow && additionalData.userId && isUserInitiated(rootExecutionMode)) {
 			// Inline sub-workflow triggered by a specific user: its credentials were
@@ -701,13 +726,14 @@ async function startExecution(
 			// acting user rides along only for what that project does not carry: a
 			// credential reachable personally has to stay runnable by the person it
 			// belongs to, one level down as much as at the top.
-			await Container.get(CredentialsPermissionChecker).check(
+			const { personalCredentialsCount } = await Container.get(CredentialsPermissionChecker).check(
 				workflowData.id,
 				workflowData.nodes,
 				additionalData.userId,
 			);
+			telemetryMetadata.personalCredentialsCount = personalCredentialsCount;
 		}
-		credentialChecksPassed = true;
+		blockedReason = 'startFailed';
 
 		// Create new additionalData to have different workflow loaded and to call
 		// different webhooks
@@ -738,6 +764,8 @@ async function startExecution(
 			additionalData.rootExecutionMode ?? options.executionMode;
 		// Propagate the eval run id so sub-workflows of an eval run expose `$evaluation.runId`
 		additionalDataIntegrated.evaluationRunId = additionalData.evaluationRunId;
+		// A simulated-services eval run sends its sub-workflows' requests to the sim server too
+		additionalDataIntegrated.evalEgressProxy = additionalData.evalEgressProxy;
 		if (additionalData.httpResponse) {
 			additionalDataIntegrated.httpResponse = additionalData.httpResponse;
 		}
@@ -764,6 +792,8 @@ async function startExecution(
 			Container.get(StorageConfig).modeTag,
 		);
 		const execution = workflowExecute.processRunExecutionData(workflow);
+		// The engine marks its own early failures once it has started.
+		blockedReason = undefined;
 		activeExecutions.attachWorkflowExecution(executionId, execution);
 		data = await execution;
 	} catch (error) {
@@ -774,6 +804,7 @@ async function startExecution(
 			'node' in executionError ? executionError.node : undefined,
 			startTime,
 		);
+		if (blockedReason) fullRunData.data.resultData.failedBeforeStart = blockedReason;
 
 		// When failing, we might not have finished the execution
 		// Therefore, database might not contain finished errors.
@@ -796,6 +827,19 @@ async function startExecution(
 
 		activeExecutions.finalizeExecution(executionId, fullRunData);
 
+		// The engine's own save may have finished the run already. Only the write that did records `ended`.
+		const saveFailure = async () => {
+			const { ended } = await Container.get(ExecutionPersistence).saveExecutionOutcome(
+				executionId,
+				fullExecutionData,
+			);
+			const executionLedger = Container.get(ExecutionLedger);
+			if (!ended || !executionLedger.isEnabled) return;
+
+			const facts = toEndedFactsFromRun({ executionId, workflow: workflowData, run: fullRunData });
+			if (facts) void executionLedger.recordEnded(facts);
+		};
+
 		// Nothing else records this failure, and a detached caller never sees the error.
 		const logUnrecordedFailure = (recordError: unknown) =>
 			Container.get(Logger).error('Failed to record a failed sub-workflow execution', {
@@ -805,7 +849,7 @@ async function startExecution(
 			});
 
 		try {
-			if (hooks && callerAllowed && !credentialChecksPassed) {
+			if (hooks && blockedReason === 'credentialAccess') {
 				// `WorkflowExecute` never started, so run its hooks here, as `WorkflowRunner.failExecution`
 				// does for a top-level run. The save hook stores the failure and starts the error workflow.
 				// No workflow instance: nothing runs, so the before hooks skip their pre-run gates.
@@ -827,16 +871,10 @@ async function startExecution(
 							workflowId: workflowData.id,
 							error: hookError,
 						});
-						await Container.get(ExecutionPersistence).updateExistingExecution(
-							executionId,
-							fullExecutionData,
-						);
+						await saveFailure();
 					});
 			} else {
-				await Container.get(ExecutionPersistence).updateExistingExecution(
-					executionId,
-					fullExecutionData,
-				);
+				await saveFailure();
 			}
 		} catch (recordError) {
 			logUnrecordedFailure(recordError);
@@ -961,8 +999,23 @@ export async function getBase({
 	const variables = await WorkflowHelpers.getVariables(workflowId, projectId);
 
 	const eventService = Container.get(EventService);
+	const grantedBinaryDataIds = new Set<string>();
 
 	const additionalData: IWorkflowExecuteAdditionalData = {
+		binaryDataAccess: {
+			grant: (binaryDataId) => grantedBinaryDataIds.add(binaryDataId),
+			isGranted: (binaryDataId) => grantedBinaryDataIds.has(binaryDataId),
+			async isAllowed(binaryDataId, executingWorkflowId, grantedIds) {
+				if (grantedBinaryDataIds.has(binaryDataId) || grantedIds?.includes(binaryDataId)) {
+					return true;
+				}
+
+				return await Container.get(BinaryDataAccessService).isOwnedByWorkflow(
+					executingWorkflowId,
+					binaryDataId,
+				);
+			},
+		},
 		currentNodeExecutionIndex: 0,
 		credentialsHelper: Container.get(CredentialsHelper),
 		executeWorkflow,
@@ -1002,50 +1055,15 @@ export async function getBase({
 			return executionData?.data;
 		},
 		externalSecretsProxy: Container.get(ExternalSecretsProxy),
-		async startRunnerTask(
-			additionalData: IWorkflowExecuteAdditionalData,
-			jobType: string,
-			settings: unknown,
-			executeFunctions: IExecuteFunctions,
-			inputData: ITaskDataConnections,
-			node: INode,
-			workflow: Workflow,
-			runExecutionData: IRunExecutionData,
-			runIndex: number,
-			itemIndex: number,
-			activeNodeName: string,
-			connectionInputData: INodeExecutionData[],
-			siblingParameters: INodeParameters,
-			mode: WorkflowExecuteMode,
-			envProviderState: EnvProviderState,
-			executeData?: IExecuteData,
-		) {
-			return await Container.get(TaskRequester).startTask(
-				additionalData,
-				jobType,
-				settings,
-				executeFunctions,
-				inputData,
-				node,
-				workflow,
-				runExecutionData,
-				runIndex,
-				itemIndex,
-				activeNodeName,
-				connectionInputData,
-				siblingParameters,
-				mode,
-				envProviderState,
-				executeData,
-			);
-		},
+		startRunnerTask: async (...args) =>
+			await Container.get(CodeExecutionBackend).runTask(toCodeTaskRequest(...args)),
 		logAiEvent: (eventName: AiEvent, payload: AiEventPayload) => {
 			eventService.emit(eventName, payload);
 		},
 		logHitlResponse: (payload) => {
 			eventService.emit('hitl-response-actioned', payload);
 		},
-		getRunnerStatus: (taskType: string) => Container.get(TaskRequester).getRunnerStatus(taskType),
+		getRunnerStatus: (taskType: string) => Container.get(CodeExecutionBackend).getStatus(taskType),
 	};
 
 	const ssrfConfig = Container.get(SsrfProtectionConfig);

@@ -73,6 +73,7 @@ import { mock, type MockProxy } from 'vitest-mock-extended';
 
 import { ActiveExecutions } from '@/active-executions';
 import { AuthService } from '@/auth/auth.service';
+import { BinaryDataAccessService } from '@/binary-data/binary-data-access.service';
 import type { EngineV2ResumeRequest } from '@/interfaces';
 import { type ResponseError, OperationalError, UnexpectedError, UserError } from '@n8n/errors';
 import { WebhookResponseRelay } from '@/scaling/webhook-response-relay';
@@ -107,7 +108,7 @@ import {
 	checkTriggerCredentialGate,
 	extractTracingContext,
 } from '../webhook-helpers';
-import { WebhookResponder } from '../webhook-responder';
+import { WebhookResponder, type WebhookResponseCallback } from '../webhook-responder';
 import { WebhookService } from '../webhook.service';
 import type { IWebhookResponseCallbackData, WebhookRequest } from '../webhook.types';
 
@@ -315,6 +316,7 @@ describe('setupResponseNodePromise', () => {
 	const workflowStartNode = mock<INode>();
 	const workflow = mock<Workflow>({ id: workflowId });
 	const binaryDataService = mockInstance(BinaryDataService);
+	const binaryDataAccessService = mockInstance(BinaryDataAccessService);
 	const webhookResponseRelay = mockInstance(WebhookResponseRelay);
 	const errorReporter = mockInstance(ErrorReporter);
 	const logger = mockInstance(Logger);
@@ -332,6 +334,7 @@ describe('setupResponseNodePromise', () => {
 		res.header.mockReturnValue(res);
 		res.end.mockReturnValue(res);
 		res.destroyed = false;
+		binaryDataAccessService.assertIsAllowed.mockResolvedValue();
 	});
 
 	test('should handle regular response object', async () => {
@@ -383,6 +386,34 @@ describe('setupResponseNodePromise', () => {
 			workflowId,
 			executionId,
 		});
+	});
+
+	test('should reclaim inaccessible binary data without streaming it', async () => {
+		binaryDataAccessService.assertIsAllowed.mockRejectedValue(new Error('denied'));
+		const response = {
+			body: { binaryData: { id: 'binary-123' } },
+			headers: {},
+			statusCode: 200,
+		} as unknown as IN8nHttpFullResponse;
+
+		setupResponseNodePromise(
+			responsePromise,
+			res,
+			new WebhookResponder(responseCallback),
+			workflowStartNode,
+			executionId,
+			workflow,
+		);
+
+		responsePromise.resolve(response);
+		await new Promise(process.nextTick);
+
+		expect(binaryDataService.getAsStream).not.toHaveBeenCalled();
+		expect(webhookResponseRelay.deleteOffloadedBody).toHaveBeenCalledWith(response, {
+			workflowId,
+			executionId,
+		});
+		expect(responseCallback).toHaveBeenCalledWith(expect.any(Error), {});
 	});
 
 	test('should reclaim an offloaded body even when streaming fails', async () => {
@@ -863,6 +894,59 @@ describe('prepareExecutionData', () => {
 		expect(nodeExecuteData?.node).toBe(workflowStartNode);
 		expect(nodeExecuteData?.data.main).toBe(webhookResultData.workflowData);
 		expect(pinData).toBeUndefined();
+	});
+
+	test('preserves existing binary grants without collecting IDs from webhook output', () => {
+		const existingRunExecutionData = createRunExecutionData({
+			binaryDataAccess: ['existing-id', 'shared-id'],
+			executionData: { nodeExecutionStack: [] },
+		});
+		const webhookData: IWebhookResponseData = {
+			workflowData: [
+				[
+					{
+						json: {},
+						binary: {
+							shared: { data: '', mimeType: 'text/plain', id: 'shared-id' },
+							added: { data: '', mimeType: 'text/plain', id: 'new-id' },
+						},
+					},
+				],
+			],
+		};
+
+		const { runExecutionData } = prepareExecutionData(
+			'webhook',
+			workflowStartNode,
+			webhookData,
+			existingRunExecutionData,
+		);
+
+		expect(runExecutionData.binaryDataAccess).toEqual(['existing-id', 'shared-id']);
+	});
+
+	test('does not grant binary IDs from webhook output', () => {
+		const webhookData: IWebhookResponseData = {
+			workflowData: [
+				[
+					{
+						json: {},
+						binary: {
+							unavailable: { data: '', mimeType: 'text/plain', id: 'unavailable-id' },
+						},
+					},
+				],
+			],
+		};
+
+		const { runExecutionData } = prepareExecutionData(
+			'webhook',
+			workflowStartNode,
+			webhookData,
+			undefined,
+		);
+
+		expect(runExecutionData.binaryDataAccess).toBeUndefined();
 	});
 
 	test('should update existing runExecutionData when executionId is defined', () => {
@@ -2874,7 +2958,8 @@ describe('executeWebhook on engine v2', () => {
 			},
 		});
 
-		const responseCallback = vi.fn();
+		const responseReceived = createDeferredPromise();
+		const responseCallback = vi.fn<WebhookResponseCallback>(() => responseReceived.resolve());
 
 		const returned = await executeWebhook(
 			workflow,
@@ -2903,7 +2988,7 @@ describe('executeWebhook on engine v2', () => {
 			{ engineResume },
 		);
 
-		return { response, responseCallback, returned };
+		return { response, responseCallback, responseReceived: responseReceived.promise, returned };
 	};
 
 	beforeEach(() => {
@@ -3104,7 +3189,9 @@ describe('executeWebhook on engine v2', () => {
 		});
 
 		it('answers with the data of the step the run ended on', async () => {
-			const { responseCallback } = await startWebhook({ responseMode: 'lastNode' });
+			const { responseCallback, responseReceived } = await startWebhook({
+				responseMode: 'lastNode',
+			});
 
 			answerRun('completed', {
 				nodeId: 'edit-fields',
@@ -3113,7 +3200,9 @@ describe('executeWebhook on engine v2', () => {
 				outputs: [[{ json: { ok: true } }]],
 			});
 
-			await vi.waitFor(() => expect(responseCallback).toHaveBeenCalledTimes(1));
+			// The first response with step data loads the compatibility module on demand.
+			await responseReceived;
+			expect(responseCallback).toHaveBeenCalledTimes(1);
 			expect(responseCallback).toHaveBeenCalledWith(
 				null,
 				expect.objectContaining({ body: [{ ok: true }], code: 200 }),
