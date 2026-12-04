@@ -403,13 +403,14 @@ describe('AssistantTurnEnvironmentFactory', () => {
 				const { factory, fields } = createSetupFactory();
 				fields.settingsService.getSandboxStatus.mockReturnValue({ workflowBuilderAvailable: true });
 				const runtime = createRuntime();
-				const id = buildThreadScopedSandboxUuid(params.threadId, 'assistant');
+				const scopedParams = { ...params, threadId: '11111111-1111-4111-8111-111111111111' };
+				const id = buildThreadScopedSandboxUuid(scopedParams.threadId, 'assistant');
 				runtime.sandbox.resolveConfig = vi.fn(async () => ({
 					enabled: true, provider: 'n8n-sandbox', id,
 				}) as SandboxConfig);
-				const { context } = await factory.create(params, runtime);
+				const { context } = await factory.create(scopedParams, runtime);
 				expect(context.workspaceRoot).toBe(`/sandbox/n8n/.sandboxes/${id}/workspace`);
-				expect(id).not.toBe(buildThreadScopedSandboxUuid(params.threadId));
+				expect(id).not.toBe(buildThreadScopedSandboxUuid(scopedParams.threadId));
 			} finally {
 				vi.unstubAllEnvs();
 			}
