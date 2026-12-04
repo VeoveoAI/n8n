@@ -75,11 +75,7 @@ export async function createMcpRuntimeSkillSource(
 	const entriesById = new Map(registryEntries.map((entry) => [entry.id, entry]));
 	const loadErrors = new Map<string, RuntimeSkillLoadError>();
 
-	const failed = (
-		id: string,
-		error: unknown,
-		onError?: (error: RuntimeSkillLoadError) => void,
-	) => {
+	const failed = (id: string, error: unknown, onError?: (error: RuntimeSkillLoadError) => void) => {
 		// A server that cannot answer now may answer on a later turn.
 		const detail = { message: errorMessage(error), retryable: true };
 		loadErrors.set(id, detail);

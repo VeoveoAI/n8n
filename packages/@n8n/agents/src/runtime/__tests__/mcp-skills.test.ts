@@ -361,9 +361,16 @@ describe('MCP skills in the skill tools', () => {
 		await expect(gated.handler!({ command: 'pwd' }, ctx.ctx)).resolves.toEqual({ ran: true });
 		messages.push({
 			role: 'assistant',
-			content: [{ type: 'tool-call', toolCallId: 'load-1', toolName: 'load_skill',
-				input: { skillId: entryOf.id }, state: 'resolved',
-				output: { type: 'content', value: [{ type: 'text', text: body }] } }],
+			content: [
+				{
+					type: 'tool-call',
+					toolCallId: 'load-1',
+					toolName: 'load_skill',
+					input: { skillId: entryOf.id },
+					state: 'resolved',
+					output: { type: 'content', value: [{ type: 'text', text: body }] },
+				},
+			],
 		});
 		expect([...detectLoadedSkills(messages)]).toEqual([entryOf.id]);
 		await gated.handler!({ command: 'pwd' }, ctx.ctx);

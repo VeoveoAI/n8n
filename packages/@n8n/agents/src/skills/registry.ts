@@ -194,9 +194,7 @@ export function combineRuntimeSkillSources(
 		...source,
 		registry: mergeRegistry(source.registry),
 		loadSkill: async (skillId) =>
-			addedIds.has(skillId)
-				? await added.loadSkill(skillId)
-				: await source.loadSkill(skillId),
+			addedIds.has(skillId) ? await added.loadSkill(skillId) : await source.loadSkill(skillId),
 		loadFile: async (skillId, filePath, onError) =>
 			addedIds.has(skillId)
 				? ((await added.loadFile?.(skillId, filePath, onError)) ?? null)
