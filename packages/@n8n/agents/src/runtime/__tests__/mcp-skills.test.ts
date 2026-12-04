@@ -369,7 +369,7 @@ describe('MCP skills in the skill tools', () => {
 		await gated.handler!({ command: 'pwd' }, ctx.ctx);
 		expect(ctx.suspend).toHaveBeenCalledTimes(1);
 		ctx.suspend.mockClear();
-		messages[0].content = [];
+		messages[0] = { role: 'assistant', content: [] };
 		await expect(gated.handler!({ command: 'pwd' }, ctx.ctx)).resolves.toEqual({ ran: true });
 		expect(ctx.suspend).not.toHaveBeenCalled();
 	});
