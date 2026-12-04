@@ -352,6 +352,7 @@ describe('MCP skills in the skill tools', () => {
 		const body = formatLoadedSkill((await source.loadSkill(entryOf.id))!, entryOf, source.registry);
 		const messages: AgentMessage[] = [];
 		const command = new Tool('workspace_execute_command')
+			.description('Run a workspace command')
 			.input(z.object({ command: z.string() }))
 			.handler(async () => ({ ran: true }))
 			.build();
