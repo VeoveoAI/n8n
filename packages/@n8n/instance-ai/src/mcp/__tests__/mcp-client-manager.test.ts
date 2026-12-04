@@ -245,12 +245,14 @@ describe('McpClientManager', () => {
 			const manager = new McpClientManager();
 			const permissions = { mcpRead: 'always_allow', mcpWrite: 'require_approval' } as const;
 			for (const mode of ['default', 'enforced']) {
-				mockedMcpClient.mockImplementationOnce(() => ({
-					listTools: vi.fn().mockResolvedValue([]),
-					getConnectionFailures: vi.fn().mockReturnValue([]),
-					skillSource: vi.fn().mockResolvedValue(undefined),
-					instructions: vi.fn().mockReturnValue([{ server: 'crm', instructions: mode }]),
-				}));
+				mockedMcpClient.mockImplementationOnce(function () {
+					return {
+						listTools: vi.fn().mockResolvedValue([]),
+						getConnectionFailures: vi.fn().mockReturnValue([]),
+						skillSource: vi.fn().mockResolvedValue(undefined),
+						instructions: vi.fn().mockReturnValue([{ server: 'crm', instructions: mode }]),
+					};
+				});
 				await manager.getRegularTools([userServer], mockLogger, permissions, {
 					enforceAdminPermissions: mode === 'enforced',
 				});
