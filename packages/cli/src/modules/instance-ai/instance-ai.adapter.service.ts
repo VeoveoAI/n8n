@@ -1,6 +1,10 @@
 import type { FetchFn } from '@n8n/agents';
 import { braveSearch, searxngSearch, type WebSearchResponse } from '@n8n/ai-utilities';
 import {
+	getDefaultNodeVersion,
+	selectDefaultNodeDescription,
+} from '@n8n/ai-utilities/node-catalog';
+import {
 	AI_GATEWAY_MANAGED_TAG,
 	CreateAppDto,
 	ListAppsQueryDto,
@@ -621,6 +625,8 @@ export class InstanceAiAdapterService {
 			onHelperUsage?: InstanceAiContext['onHelperUsage'];
 			/** Transport for those utility LLM calls. */
 			modelFetch?: FetchFn;
+			/** Unlabeled transport for non-LLM utility fetches such as the models.dev catalog. */
+			catalogFetch?: FetchFn;
 			/** Effective data-sharing setting for this run. Absent → the env value. */
 			allowSendingParameterValues?: boolean;
 		},
@@ -649,6 +655,7 @@ export class InstanceAiAdapterService {
 			utilityModelId,
 			onHelperUsage,
 			modelFetch,
+			catalogFetch,
 			allowSendingParameterValues = this.allowSendingParameterValues,
 		} = options ?? {};
 
@@ -689,6 +696,7 @@ export class InstanceAiAdapterService {
 			...(utilityModelId ? { utilityModelId } : {}),
 			...(onHelperUsage ? { onHelperUsage } : {}),
 			modelFetch,
+			...(catalogFetch ? { catalogFetch } : {}),
 			workflowService: this.createWorkflowAdapter(user, threadId, projectId, {
 				nodeUsageGateOpen: nodeUsageEnabled === true,
 				folderExploration: folderExplorationEnabled === true,
@@ -2637,12 +2645,9 @@ export class InstanceAiAdapterService {
 				// serialization, so wrap them into `executionData` — mirroring
 				// `workflow-execution.service`. A trigger run already carries its stack in
 				// `executionData`, so only wrap when it's absent.
-				const offloadingManualExecutionsInQueueMode =
-					globalConfig.executions?.mode === 'queue' &&
-					process.env.OFFLOAD_MANUAL_EXECUTIONS_TO_WORKERS === 'true';
 				if (
 					runData.executionMode === 'manual' &&
-					offloadingManualExecutionsInQueueMode &&
+					globalConfig.executions?.mode === 'queue' &&
 					!runData.executionData
 				) {
 					runData.executionData = createRunExecutionData({
@@ -2969,10 +2974,7 @@ export class InstanceAiAdapterService {
 				// `workflow-execution.service` persists. `runData` stays `null` when the
 				// plan has none, so `createRunExecutionData` does not initialize it and
 				// turn a chain run into a partial one.
-				const offloadingManualExecutionsInQueueMode =
-					globalConfig.executions?.mode === 'queue' &&
-					process.env.OFFLOAD_MANUAL_EXECUTIONS_TO_WORKERS === 'true';
-				if (offloadingManualExecutionsInQueueMode) {
+				if (globalConfig.executions?.mode === 'queue') {
 					runData.executionData = createRunExecutionData({
 						startData: { destinationNode: runData.destinationNode },
 						resultData: { pinData: stepPinData, runData: plan.runData ?? null },
@@ -4377,7 +4379,7 @@ export class InstanceAiAdapterService {
 						displayName: n.displayName,
 						description: n.description ?? '',
 						group: n.group ?? [],
-						version: Array.isArray(n.version) ? n.version[n.version.length - 1] : n.version,
+						version: getDefaultNodeVersion(n),
 					};
 					const meta = buildMeta(gatewayConfig, n.name);
 					if (meta) summary.aiGateway = meta;
@@ -4405,6 +4407,7 @@ export class InstanceAiAdapterService {
 						displayName: n.displayName,
 						description: n.description ?? '',
 						version: n.version,
+						...(n.defaultVersion !== undefined ? { defaultVersion: n.defaultVersion } : {}),
 						inputs: toStringArray(n.inputs),
 						outputs: toStringArray(n.outputs),
 					};
@@ -4458,7 +4461,7 @@ export class InstanceAiAdapterService {
 					getAllNodes(),
 					options?.includeGatewayMetadata === false ? Promise.resolve(null) : getGatewayConfig(),
 				]);
-				let desc =
+				const exact =
 					version !== undefined
 						? nodes.find((n) => {
 								if (n.name !== nodeType) return false;
@@ -4466,10 +4469,9 @@ export class InstanceAiAdapterService {
 								return n.version === version;
 							})
 						: undefined;
-				// Fallback to any version if exact match not found
-				if (!desc) {
-					desc = nodes.find((n) => n.name === nodeType);
-				}
+				// Without an exact match, use the description a new node would get.
+				const desc =
+					exact ?? selectDefaultNodeDescription(nodes.filter((n) => n.name === nodeType));
 
 				if (!desc) {
 					throw new Error(`Node type ${nodeType} not found`);
@@ -4483,9 +4485,7 @@ export class InstanceAiAdapterService {
 					displayName: desc.displayName,
 					description: desc.description ?? '',
 					group: desc.group ?? [],
-					version: Array.isArray(desc.version)
-						? desc.version[desc.version.length - 1]
-						: desc.version,
+					version: exact && version !== undefined ? version : getDefaultNodeVersion(desc),
 					properties: desc.properties.map((p) => ({
 						displayName: p.displayName,
 						name: p.name,

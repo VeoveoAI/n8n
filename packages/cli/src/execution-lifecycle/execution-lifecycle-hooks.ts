@@ -4,7 +4,6 @@ import {
 	type RedactableExecution,
 	ExecutionRedactionServiceProxy,
 } from '@n8n/backend-services';
-import { ExecutionsConfig } from '@n8n/config';
 import type { User } from '@n8n/db';
 import { ExecutionRepository, UserRepository } from '@n8n/db';
 import { LifecycleMetadata } from '@n8n/decorators';
@@ -37,7 +36,7 @@ import {
 import { ensureError } from '@n8n/utils/errors/ensure-error';
 
 import { executeErrorWorkflow } from './execute-error-workflow';
-import { assignDatabaseFilesToExecution, restoreBinaryDataId } from './restore-binary-data-id';
+import { restoreBinaryDataId } from './restore-binary-data-id';
 import { saveExecutionProgress } from './save-execution-progress';
 import {
 	determineFinalExecutionStatus,
@@ -318,9 +317,7 @@ function toMinimalTaskMetadata(taskData: ITaskData): Omit<ITaskData, 'data'> {
 		const { subNodeExecutionData: ___, ...safeMetadata } = metadata;
 		result.metadata = safeMetadata;
 	}
-	if (error) {
-		result.redactedError = redactExecutionError(error);
-	}
+	if (error) result.redactedError = redactExecutionError(error);
 	return result;
 }
 
@@ -417,9 +414,8 @@ function hookFunctionsPush(
 				nodeName,
 				userId: pushRefUserId,
 			});
-			if (!memoryStoppedExecutions.isStopped(executionId)) {
+			if (!memoryStoppedExecutions.isStopped(executionId))
 				sendMetadata(toMinimalTaskMetadata(data));
-			}
 			return;
 		}
 
@@ -560,21 +556,6 @@ function hookFunctionsPush(
 	});
 }
 
-function hookFunctionsPreExecute(
-	hooks: ExecutionLifecycleHooks,
-	source?: IWorkflowExecutionDataProcess['source'],
-) {
-	if (!Container.get(ExecutionsConfig).preExecuteErrorCreatesExecution) {
-		return;
-	}
-
-	const externalHooks = Container.get(ExternalHooks);
-	const workflowContext = Container.get(WorkflowHookContextService);
-	hooks.addHandler('workflowExecuteBefore', async function (workflow) {
-		await externalHooks.run('workflow.preExecute', [workflow, this.mode, workflowContext, source]);
-	});
-}
-
 function hookFunctionsPostExecute(hooks: ExecutionLifecycleHooks) {
 	const externalHooks = Container.get(ExternalHooks);
 	const workflowContext = Container.get(WorkflowHookContextService);
@@ -707,9 +688,6 @@ function hookFunctionsSave(
 				this.workflowData.id,
 				binaryDataService,
 			);
-		} else {
-			// Not for a sub-execution: its run data refers to files of its parent.
-			await assignDatabaseFilesToExecution(fullRunData, this.executionId);
 		}
 
 		const isManualMode = this.mode === 'manual';
@@ -908,8 +886,6 @@ function hookFunctionsSaveWorker(
 		});
 		runsEndedBySave.delete(fullRunData);
 
-		await restoreBinaryDataId(fullRunData, this.executionId, this.mode);
-
 		const { parentExecution } = fullRunData.data;
 		if (parentExecution) {
 			await duplicateBinaryDataToParent(
@@ -918,9 +894,6 @@ function hookFunctionsSaveWorker(
 				this.workflowData.id,
 				binaryDataService,
 			);
-		} else {
-			// Not for a sub-execution: its run data refers to files of its parent.
-			await assignDatabaseFilesToExecution(fullRunData, this.executionId);
 		}
 
 		const isManualMode = this.mode === 'manual';
@@ -1031,7 +1004,6 @@ export function getLifecycleHooksForSubExecutions(
 	hookFunctionsSave(hooks, { saveSettings, parentExecution });
 	hookFunctionsSaveProgress(hooks, { saveSettings });
 	hookFunctionsStatistics(hooks);
-	hookFunctionsPreExecute(hooks);
 	hookFunctionsPostExecute(hooks);
 	Container.get(ModulesHooksRegistry).addHooks(hooks);
 	return hooks;
@@ -1092,7 +1064,6 @@ export function getLifecycleHooksForScalingWorker(
 	hookFunctionsSaveWorker(hooks, optionalParameters);
 	hookFunctionsSaveProgress(hooks, optionalParameters);
 	hookFunctionsStatistics(hooks, source);
-	hookFunctionsPreExecute(hooks, source);
 	hookFunctionsPostExecute(hooks);
 
 	if (executionMode === 'manual' && Container.get(InstanceSettings).isWorker) {
@@ -1148,7 +1119,6 @@ export function getLifecycleHooksForScalingMain(
 		data.executionData?.parentAgentRun,
 	);
 	hookFunctionsSaveProgress(hooks, optionalParameters);
-	hookFunctionsPreExecute(hooks, source);
 	hookFunctionsPostExecute(hooks);
 	hookFunctionsFinalizeExecutionStatus(hooks);
 
@@ -1273,7 +1243,6 @@ export function getLifecycleHooksForRegularMain(
 	hookFunctionsPush(hooks, optionalParameters, source);
 	hookFunctionsSaveProgress(hooks, optionalParameters);
 	hookFunctionsStatistics(hooks, source);
-	hookFunctionsPreExecute(hooks, source);
 	hookFunctionsPostExecute(hooks);
 	Container.get(ModulesHooksRegistry).addHooks(
 		hooks,

@@ -230,7 +230,7 @@ const { isOpen } = useTimelineItemExpansion({
 
 <style module lang="scss">
 .step .activityButton {
-	--n8n-ai-activity-step--padding: var(--spacing--2xs);
+	--ai-activity-step--padding: var(--spacing--2xs);
 	--button--color--background-hover: var(--background--hover);
 	--button--color--background-active: var(--background--active);
 }
@@ -238,15 +238,15 @@ const { isOpen } = useTimelineItemExpansion({
 .step {
 	margin-inline: var(--spacing--2xs);
 
-	--n8n-ai-activity-step--color: var(--text-color--subtle);
+	--ai-activity-step--color: var(--text-color--subtle);
 }
 
 .failed {
-	--n8n-ai-activity-step--color: var(--color--text--danger);
+	--ai-activity-step--color: var(--color--text--danger);
 }
 
 .interrupted {
-	--n8n-ai-activity-step--color: var(--text-color--disabled);
+	--ai-activity-step--color: var(--text-color--disabled);
 
 	button:hover {
 		color: var(--text-color--disabled);

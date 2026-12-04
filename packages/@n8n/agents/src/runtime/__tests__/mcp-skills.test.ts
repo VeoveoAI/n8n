@@ -407,6 +407,21 @@ describe('MCP skills in the skill tools', () => {
 				expect.anything(),
 			);
 		}
+		const decision = context({
+			activeSkillIds: () => [idOf('watch')],
+			approvalContext: { approvedKeys: new Set(), onDecision: vi.fn() },
+			resumeData: { approved: true, scope: 'session' },
+		});
+		await expect(gated.handler!({ command: 'pwd' }, decision.ctx)).rejects.toThrow(
+			'Session approvals are not available',
+		);
+		expect(decision.ctx.approvalContext?.onDecision).not.toHaveBeenCalled();
+		decision.ctx.resumeData = { approved: true, scope: 'once' };
+		expect(await gated.handler!({ command: 'pwd' }, decision.ctx)).toEqual({ ran: 'pwd' });
+		decision.ctx.resumeData = undefined;
+		await gated.handler!({ command: 'pwd' }, decision.ctx);
+		expect(decision.suspend).toHaveBeenCalledTimes(1);
+
 		// Without any MCP skill that asks, commands are not wrapped.
 		const trusted = createRuntimeSkillSource([
 			{ id: 'host', name: 'host', description: 'd', instructions: 'i' },

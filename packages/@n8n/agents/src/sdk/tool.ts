@@ -17,6 +17,7 @@ export const APPROVAL_SUSPEND_SCHEMA = z.object({
 	type: z.literal('approval'),
 	toolName: z.string(),
 	displayName: z.string().optional(),
+	description: z.string().optional(),
 	supportsSessionApproval: z.boolean().optional(),
 	args: z.unknown(),
 });
@@ -48,12 +49,13 @@ type OutputType<TOutput> = TOutput extends z.ZodType ? z.infer<TOutput> : unknow
 
 export interface ApprovalConfig {
 	requireApproval?: boolean;
+	/** Additional context shown in the approval request. */
+	approvalNotice?: string;
+	/** Set false when each call needs a separate decision. */
+	allowSessionApproval?: boolean;
 	needsApprovalFn?: (args: unknown, ctx: ToolContext) => Promise<boolean> | boolean;
-	/**
-	 * The grant that a session approval records and that later calls check. Default: the
-	 * tool's name. `null` offers no session approval, so each call that needs approval asks.
-	 */
-	grantKey?: (args: unknown) => string | null;
+	/** The session grant to record and check. Defaults to the tool name. */
+	grantKey?: (args: unknown) => string;
 }
 
 function emitToolExecutionStart(
@@ -136,9 +138,9 @@ export function wrapToolForApproval(tool: BuiltTool, config: ApprovalConfig): Bu
 			const grantKey = config.grantKey
 				? config.grantKey(input)
 				: JSON.stringify(['tool', currentTool.name]);
-			const approvalContext = grantKey === null ? undefined : interruptCtx.approvalContext;
+			const approvalContext = interruptCtx.approvalContext;
 			if (interruptCtx.resumeData === undefined) {
-				if (grantKey !== null && approvalContext?.approvedKeys.has(grantKey)) {
+				if (config.allowSessionApproval !== false && approvalContext?.approvedKeys.has(grantKey)) {
 					if (config.requireApproval || hasConditionalApproval) {
 						emitToolExecutionStart(currentTool, input, interruptCtx);
 					}
@@ -150,11 +152,17 @@ export function wrapToolForApproval(tool: BuiltTool, config: ApprovalConfig): Bu
 				}
 				if (needs) {
 					const displayName = getToolApprovalDisplayName(currentTool);
+					const description = [interruptCtx.approvalDescription, config.approvalNotice]
+						.filter(Boolean)
+						.join('\n\n');
 					return await interruptCtx.suspend(
 						{
 							type: 'approval',
 							toolName: currentTool.name,
-							...(approvalContext ? { supportsSessionApproval: true } : {}),
+							...(description ? { description } : {}),
+							...(approvalContext && config.allowSessionApproval !== false
+								? { supportsSessionApproval: true }
+								: {}),
 							...(displayName ? { displayName } : {}),
 							args: approvalContext?.getDisplayArgs
 								? approvalContext.getDisplayArgs(currentTool.name, input)
@@ -173,10 +181,13 @@ export function wrapToolForApproval(tool: BuiltTool, config: ApprovalConfig): Bu
 			}
 
 			const decision = APPROVAL_RESUME_SCHEMA.parse(interruptCtx.resumeData);
-			if (decision.scope === 'session' && !approvalContext) {
+			if (
+				decision.scope === 'session' &&
+				(!approvalContext || config.allowSessionApproval === false)
+			) {
 				throw new Error('Session approvals are not available for this tool.');
 			}
-			if (grantKey !== null) await approvalContext?.onDecision(grantKey, decision);
+			await approvalContext?.onDecision(grantKey, decision);
 			interruptCtx.abortSignal?.throwIfAborted();
 			if (!decision.approved) {
 				const message = `Tool "${currentTool.name}" was not approved`;

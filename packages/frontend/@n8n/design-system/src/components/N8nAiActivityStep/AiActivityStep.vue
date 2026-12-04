@@ -16,8 +16,6 @@ import N8nTooltip from '../N8nTooltip';
 const props = withDefaults(
 	defineProps<{
 		label: string;
-		/** Short text after the label, such as an elapsed time. A long label does not cut it. */
-		meta?: string;
 		loading?: boolean;
 		error?: string;
 		/** Whether the step has collapsible content. */
@@ -29,7 +27,6 @@ const props = withDefaults(
 		errorIcon?: IconName;
 	}>(),
 	{
-		meta: undefined,
 		loading: false,
 		error: undefined,
 		hasContent: true,
@@ -41,8 +38,6 @@ const props = withDefaults(
 
 defineSlots<{
 	prefix?: () => unknown;
-	/** Replaces the label text, for example to animate a change of label. */
-	label?: () => unknown;
 	default?: () => unknown;
 	/** Replaces the callout text; the tooltip keeps showing `error`. */
 	errorCallout?: () => unknown;
@@ -64,13 +59,10 @@ const errorTooltip = computed(() =>
 		</span>
 		<CollapsibleRoot v-if="props.hasContent" v-slot="{ open: isOpen }">
 			<CollapsibleTrigger as-child>
-				<N8nAiActivityStepButton :loading="props.loading">
+				<N8nAiActivityStepButton size="small" :loading="props.loading">
 					<template #prefix><slot name="prefix" /></template>
-					<slot name="label">{{ props.label }}</slot>
+					{{ props.label }}
 					<template #icon>
-						<span v-if="props.meta" :class="$style.meta" data-test-id="ai-activity-step-meta">
-							· {{ props.meta }}
-						</span>
 						<N8nTooltip v-if="props.error" placement="top">
 							<template #content>
 								<span :class="$style.errorTooltip">{{ errorTooltip }}</span>
@@ -102,13 +94,10 @@ const errorTooltip = computed(() =>
 				</N8nCallout>
 			</N8nAnimatedCollapsibleContent>
 		</CollapsibleRoot>
-		<N8nAiActivityStepButton v-else :loading="props.loading" :interactive="false">
+		<N8nAiActivityStepButton v-else size="small" :loading="props.loading" :interactive="false">
 			<template #prefix><slot name="prefix" /></template>
-			<slot name="label">{{ props.label }}</slot>
+			{{ props.label }}
 			<template #icon>
-				<span v-if="props.meta" :class="$style.meta" data-test-id="ai-activity-step-meta">
-					· {{ props.meta }}
-				</span>
 				<N8nTooltip v-if="props.error" placement="top">
 					<template #content>
 						<span :class="$style.errorTooltip">{{ errorTooltip }}</span>
@@ -143,9 +132,6 @@ const errorTooltip = computed(() =>
 	align-items: flex-start;
 	justify-content: center;
 	align-self: self-start;
-	/** Half the height change from the small to the medium step button. Keeps the rail centered on the label. */
-	--rail--offset: calc((var(--height--md) - var(--height--sm)) / 2);
-
 	width: var(--spacing--md);
 	min-height: var(--spacing--lg);
 	height: 100%;
@@ -162,13 +148,13 @@ const errorTooltip = computed(() =>
 
 	&::before {
 		top: 0;
-		height: calc(var(--spacing--xs) - var(--spacing--4xs) + var(--rail--offset));
+		height: calc(var(--spacing--xs) - var(--spacing--4xs));
 	}
 
 	&::after {
-		top: calc(var(--spacing--xs) + var(--spacing--3xs) + var(--spacing--4xs) + var(--rail--offset));
+		top: calc(var(--spacing--xs) + calc(var(--spacing--3xs) + var(--spacing--4xs)));
 		/** Extends the rail through the parent timeline gap when that shared value is set. */
-		bottom: calc(var(--n8n-ai-activity-step--gap, 0px) * -1);
+		bottom: calc(var(--n8n--ai-activity-step-gap, 0px) * -1);
 	}
 }
 
@@ -180,7 +166,7 @@ const errorTooltip = computed(() =>
 .railDot {
 	position: relative;
 	z-index: 1;
-	top: calc(var(--spacing--xs) + var(--rail--offset));
+	top: var(--spacing--xs);
 	width: var(--spacing--3xs);
 	height: var(--spacing--3xs);
 	border-radius: 50%;
@@ -197,12 +183,6 @@ const errorTooltip = computed(() =>
 	overflow-wrap: anywhere;
 	word-break: break-word;
 }
-.meta {
-	flex-shrink: 0;
-	white-space: nowrap;
-	font-variant-numeric: tabular-nums;
-}
-
 .activityErrorIcon {
 	transform: translateY(1px);
 }

@@ -20,7 +20,6 @@ import { hasPermission } from '@/app/utils/rbac/permissions';
 import { createBrowserLink, disconnectBrowserSession, getBrowserStatus } from './instanceAi.api';
 import {
 	DEFAULT_INSTANCE_AI_PERMISSIONS,
-	deriveInstanceAiSetupState,
 	type FrontendModuleSettings,
 	type InstanceAiAdminSettingsResponse,
 	type InstanceAiApprovalMode,
@@ -37,6 +36,7 @@ import {
 } from '@n8n/api-types';
 import { i18n } from '@n8n/i18n';
 import type { ToolConnectionStatus } from '@/features/shared/toolsConnection/types';
+import { deriveInstanceAiConfiguration } from './instanceAiConfiguration';
 import { isBrowserUseSupportedOnDevice } from './utils/browserUseSupport';
 import { useInstanceAiSetupPanelExperiment } from '@/experiments/instanceAiSetupPanel/useInstanceAiSetupPanelExperiment';
 import {
@@ -114,11 +114,16 @@ export const useInstanceAiSettingsStore = defineStore('instanceAiSettings', () =
 	);
 	const { isEnabled: isInstanceAiSetupPanelEnabled } = useInstanceAiSetupPanelExperiment();
 
-	async function refreshSettingsAfterSave(adminRes: InstanceAiAdminSettingsResponse) {
+	function syncInstanceAiFlagIntoGlobalModuleSettings(
+		adminRes: InstanceAiAdminSettingsResponse,
+	): void {
 		const ms = settingsStore.moduleSettings;
 		const prev = ms['instance-ai'];
-		const isManaged = isCloudManaged.value || isProxyEnabled.value;
-		const setupState = deriveInstanceAiSetupState(adminRes);
+		const configuration = deriveInstanceAiConfiguration(
+			adminRes,
+			instanceModelCredentials.value,
+			serviceCredentials.value,
+		);
 		const merged: NonNullable<FrontendModuleSettings['instance-ai']> = {
 			enabled: adminRes.enabled,
 			mcpConnectionsAvailable:
@@ -126,7 +131,7 @@ export const useInstanceAiSettingsStore = defineStore('instanceAiSettings', () =
 			browserUseEnabled: adminRes.browserUseEnabled ?? prev?.browserUseEnabled ?? true,
 			proxyEnabled: prev?.proxyEnabled ?? false,
 			cloudManaged: prev?.cloudManaged ?? false,
-			setupCompleted: isManaged || setupState.setupCompleted,
+			setupCompleted: configuration.setupCompleted,
 			sandboxEnabled: adminRes.sandboxEnabled,
 			workflowBuilderAvailable: adminRes.sandboxEnabled
 				? (prev?.workflowBuilderAvailable ?? true)
@@ -142,7 +147,6 @@ export const useInstanceAiSettingsStore = defineStore('instanceAiSettings', () =
 			...ms,
 			'instance-ai': merged,
 		};
-		await settingsStore.getModuleSettings().catch(() => {});
 	}
 	const canManage = computed(() =>
 		hasPermission(['rbac'], { rbac: { scope: 'instanceAi:manage' } }),
@@ -200,7 +204,8 @@ export const useInstanceAiSettingsStore = defineStore('instanceAiSettings', () =
 					type: 'success',
 				});
 			}
-			await refreshSettingsAfterSave(result);
+			syncInstanceAiFlagIntoGlobalModuleSettings(result);
+			await settingsStore.getModuleSettings().catch(() => {});
 			return true;
 		} catch (error) {
 			clearDraft();
@@ -218,7 +223,8 @@ export const useInstanceAiSettingsStore = defineStore('instanceAiSettings', () =
 			const result = await updateSettings(rootStore.restApiContext, { enabled: value });
 			settings.value = result;
 			delete draft.enabled;
-			await refreshSettingsAfterSave(result);
+			syncInstanceAiFlagIntoGlobalModuleSettings(result);
+			await settingsStore.getModuleSettings().catch(() => {});
 			if (showToast) {
 				toast.showMessage({
 					title: i18n.baseText('settings.n8nAgent.toast.saved'),
@@ -277,41 +283,30 @@ export const useInstanceAiSettingsStore = defineStore('instanceAiSettings', () =
 	const approvalModesAvailable = ref(false);
 	/** The last mode that the server confirmed. A failed save shows it again. */
 	let savedApprovalMode: InstanceAiApprovalMode = 'manual';
-	let preferencesLoaded = false;
-	/** The load in progress. Callers share it, so a page with several selectors sends one request. */
-	let preferencesRequest: Promise<void> | undefined;
+	let preferencesLoadFailed = false;
 	/** Counts the saves of the mode, so that a response older than the last save changes nothing. */
 	let approvalModeSaves = 0;
 	/** The save in progress. The next save waits for it, so the server keeps the last pick. */
 	let pendingApprovalModeSave: Promise<unknown> = Promise.resolve();
 
-	async function loadPreferences(): Promise<void> {
+	async function fetchPreferences(): Promise<void> {
 		const savesAtStart = approvalModeSaves;
 		try {
 			const preferences = await fetchUserPreferences(rootStore.restApiContext);
-			preferencesLoaded = true;
+			preferencesLoadFailed = false;
 			if (savesAtStart !== approvalModeSaves) return;
 			savedApprovalMode = preferences.approvalMode;
 			approvalMode.value = preferences.approvalMode;
 			approvalModesAvailable.value = preferences.approvalModesAvailable;
 		} catch {
 			// Without preferences the chat shows no mode selector. Runs still use the saved mode.
-			preferencesLoaded = false;
+			preferencesLoadFailed = true;
 		}
 	}
 
-	async function fetchPreferences(): Promise<void> {
-		preferencesRequest ??= loadPreferences().finally(() => (preferencesRequest = undefined));
-		await preferencesRequest;
-	}
-
-	/**
-	 * Loads the preferences when no load has succeeded yet. A chat outside the Assistant
-	 * view, such as the panel in the Agent Builder, has no other load. After a failed
-	 * load, this also lets the selector come back.
-	 */
-	async function ensurePreferences(): Promise<void> {
-		if (!preferencesLoaded) await fetchPreferences();
+	/** Loads the preferences again when the last load failed, so the selector can come back. */
+	async function fetchPreferencesAfterFailure(): Promise<void> {
+		if (preferencesLoadFailed) await fetchPreferences();
 	}
 
 	/** Saves the approval mode. The next run uses it. Returns whether the save succeeded. */
@@ -540,7 +535,7 @@ export const useInstanceAiSettingsStore = defineStore('instanceAiSettings', () =
 		approvalMode,
 		approvalModesAvailable,
 		fetchPreferences,
-		ensurePreferences,
+		fetchPreferencesAfterFailure,
 		setApprovalMode,
 		// Browser Use
 		browserConnected,

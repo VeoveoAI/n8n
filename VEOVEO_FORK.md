@@ -3,7 +3,7 @@
 This fork carries Veoveo changes on the `veoveo` branch over an upstream n8n release
 (`upstream` = `https://github.com/n8n-io/n8n`).
 
-- Current upstream base: release `n8n@2.50.6` (`cd5d25baeedc2093e494ca3f59d9461950f6209c`).
+- Current upstream base: release `n8n@3.4.4` (`a527b5e260da5c73392d90a6225169b4343ffabc`).
 - Each change is the smallest one that closes a verified gap. Changes stay in this fork;
   they are not offered upstream.
 - Update this file whenever a fork change is added, changed or retired.
@@ -15,6 +15,33 @@ This fork carries Veoveo changes on the `veoveo` branch over an upstream n8n rel
 2. For each change, first check whether upstream now does the same. If it does, drop the
    change and record that here.
 3. Run each change's check, then update the base above.
+
+## Release Audit: 3.4.4
+
+The source audit uses the exact release above and the published fork parent
+`0dd3bc2e2a6a0637d097bdcd5c28759203b7fcef`. The integration retains both Git
+histories. These decisions describe source behavior, not runtime qualification.
+
+| Contract | Stock release evidence | Decision |
+|---|---|---|
+| Restricted PostgreSQL schema | `PostgresDriver.afterConnect` still issues `CREATE SCHEMA IF NOT EXISTS` without checking the namespace. | Retain the namespace check. |
+| Per-sandbox home | `workspace-root.ts` still fixes the native service home at `/home/user`. Prompt, command, and mirror paths need the same selected sandbox ID. | Retain the optional home-root configuration and call-site bindings. |
+| Modern MCP negotiation | `mcp-connection.ts` still loads `@modelcontextprotocol/sdk` 1.32.0. Its HTTP timeout, redirect fetch, reconnect, and SSE fallback are native behavior. | Retain client 2.4.0 negotiation. Preserve the native timeout, redirect, reconnect, and fallback behavior. |
+| Verified MCP skills | Stock has runtime file skills and message-based loaded-skill tracking. It has no MCP Skills client, verified remote source, or source approval contract. | Retain the MCP source and approval gates. Use native runtime skill loading and loaded-message tracking. |
+| Environment-owned admin fields | Stock rejects admin edits to these fields, but its persisted shape still stores and reapplies them. | Retain the narrow omission from stored settings and old-row parsing. |
+| Debian native modules | Stock `Dockerfile.debian` and the `n8n-debian` bake target rebuild SQLite, isolated-vm, and Kafka and install GNU NAPI bindings. They retain GraphicsMagick restrictions. | Drop `Dockerfile.veoveo` and `scripts/napi-gnu.mjs`. Use native Debian packaging. |
+| Node security floor | Stock bake defaults select Node 26.13.0. The previous fork build selects 26.13.1. | Select the existing official 26.13.1 builder and the published native 26.13.1 Debian base by digest. No fork base image is needed. |
+| Retired OTEL override | Stock dependency policy owns the OTEL graph. | Keep the override retired. |
+| Table ownership | The PostgreSQL driver still uses the native `pg` connection and `PGOPTIONS`. | Keep configuration; add no code. |
+
+The fork keeps the existing focused tests for each behavioral contract. Native
+skill-file error callbacks, unload behavior, and redirect protections remain in
+place. The command gate uses native `allowSessionApproval: false`; the fork no longer
+adds a nullable grant key for that behavior. Skill-load approvals still need a
+per-skill grant key.
+
+Full build, focused tests, restricted-role PostgreSQL startup, and runtime
+acceptance are release gates, not claims made by this audit.
 
 ## Carried
 
@@ -85,7 +112,7 @@ This fork carries Veoveo changes on the `veoveo` branch over an upstream n8n rel
   that refuses the 2025 protocol is reached at `2026-07-28` with no `initialize`; the
   1.x servers of the other tests, which speak the 2025 protocol only, are reached after
   the fallback, over Streamable HTTP, SSE and stdio; a 401 and a network failure end the
-  connection after the probe; upstream's `mcp-connection-redirects.test.ts` passes on
+  connection after the probe; upstream's `mcp-connection-redirects.test.ts` checks
   the 2.x client. In a person's Computer, the Assistant lists and calls the person's Hub
   tools.
 
@@ -114,7 +141,7 @@ This fork carries Veoveo changes on the `veoveo` branch over an upstream n8n rel
 - Approval: `load_skill` (`skills/tools.ts`) asks before it loads a skill that is not
   pre-approved, or reads one of its files, through the agents' approval gate. A session
   approval binds to the skill's id, so it ends when the file set changes, and the origin stays bound to that exact file set. `ApprovalConfig` gains `grantKey` (the
-  grant a session approval records; `null` offers none) and passes the tool context to
+  grant a session approval records) and passes the tool context to
   `needsApprovalFn`.
 - The gate: while a skill that is not pre-approved is active, `workspace_execute_command`
   asks before each call, with no session approval (`gateCommandsForMcpSkills`, applied in
@@ -182,6 +209,14 @@ This fork carries Veoveo changes on the `veoveo` branch over an upstream n8n rel
 
 ## Updates
 
+- **2026-12-04, 2.50.6 to 3.4.4.** Source replay retains the five behavioral
+  contracts after the audit above. Native per-call approval replaces the fork's
+  nullable grant key for commands. Native linked-file pagination stays intact.
+  Native Debian packaging replaces the duplicate fork recipe and GNU helper.
+  The published native base and official builder retain Node 26.13.1.
+  This source candidate needs the release gates before adoption.
+
+
 - **2026-12-03, 2.48.7 to 2.50.6.** The five carried features were replayed on the exact
   release. For this update, a forward merge retained the published fork line; its
   complete tree was compared with the independently replayed tree. Keep the upstream lazy MCP imports, skill load/unload behavior,
@@ -219,15 +254,24 @@ This fork carries Veoveo changes on the `veoveo` branch over an upstream n8n rel
 
 ## Debian Build
 
-`docker/images/n8n/Dockerfile.veoveo` builds the Debian trixie image consumed by
-Veoveo. Its base images pin Node 26.13.1 by digest. In a clean source checkout, run
-`pnpm install --frozen-lockfile`, `node scripts/build-n8n.mjs`, then
-`node scripts/napi-gnu.mjs .` before building that Dockerfile from the repository
-root with `--build-arg N8N_VERSION=2.50.6`. The helper installs the GNU native
-bindings at their wrapper versions, checked against the lockfile integrity. The
-Docker build rebuilds SQLite, isolated-vm and Kafka against the same Debian Node
-ABI and retains the existing GraphicsMagick restrictions. This recipe does not
-change upstream's published image targets.
+Use the release's `docker/images/n8n/Dockerfile.debian` through its native
+`n8n-debian` bake target. Run `pnpm install --frozen-lockfile` and
+`node scripts/build-n8n.mjs` first. Set `N8N_VERSION=3.4.4` and
+`N8N_RELEASE_TYPE=stable` for the image build.
+
+The two Debian pins in `docker/docker-bake.hcl` select the existing official
+Node 26.13.1 builder and upstream's published
+`n8nio/base:26.13.1-debian-5a2083cbed85fb0715f7adbf1b8f855848057f29` by immutable
+digest. The registry config records Node `26.13.1-0`. This retains the
+[November 11 Node security release](https://nodejs.org/en/blog/release/v26.13.1)
+instead of the release tag's older 26.13.0 defaults.
+
+The native base supplies tini, runtime libraries, and the expected Node layout.
+The native app Dockerfile installs GNU bindings and rebuilds SQLite, isolated-vm,
+and Kafka against its builder. No fork base, app Dockerfile, or NAPI helper is
+needed. The release gate must check the final consumer's entrypoint, Node/npm,
+native modules, and user permissions; registry metadata alone does not prove
+those executable checks.
 
 ## Configuration, Not Changes
 

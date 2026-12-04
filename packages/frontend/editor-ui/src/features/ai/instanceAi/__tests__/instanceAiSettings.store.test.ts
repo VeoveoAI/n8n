@@ -365,17 +365,6 @@ describe('useInstanceAiSettingsStore', () => {
 			expect(settingsStore.moduleSettings['instance-ai']?.enabled).toBe(true);
 		});
 
-		it.each(['cloudManaged', 'proxyEnabled'] as const)(
-			'keeps setup complete on %s instances when module settings cannot refresh',
-			async (managedFlag) => {
-				setModuleSettings(settingsStore, { [managedFlag]: true, setupCompleted: true });
-				store.setField('mcpAccessEnabled', true);
-
-				await expect(store.save()).resolves.toBe(true);
-				expect(settingsStore.moduleSettings['instance-ai']?.setupCompleted).toBe(true);
-			},
-		);
-
 		it('keeps the Assistant agent setting when it applies saved settings', async () => {
 			setModuleSettings(settingsStore, { enabled: false, assistantAgentEnabled: true });
 
@@ -496,7 +485,7 @@ describe('useInstanceAiSettingsStore', () => {
 		});
 	});
 
-	describe('module settings after a save', () => {
+	describe('syncInstanceAiFlagIntoGlobalModuleSettings', () => {
 		it('preserves module flags when syncing admin settings', async () => {
 			setModuleSettings(settingsStore, {
 				enabled: false,
@@ -521,6 +510,7 @@ describe('useInstanceAiSettingsStore', () => {
 			mockUpdateSettings.mockResolvedValue(adminResponse);
 			settingsStore.getModuleSettings = vi.fn().mockResolvedValue(undefined);
 
+			// persistEnabled triggers syncInstanceAiFlagIntoGlobalModuleSettings
 			await store.persistEnabled(true);
 
 			const ms = settingsStore.moduleSettings['instance-ai'];
@@ -692,28 +682,17 @@ describe('useInstanceAiSettingsStore', () => {
 			expect(store.approvalMode).toBe('manual');
 		});
 
-		it('loads the preferences until a load succeeds', async () => {
+		it('loads the preferences again only after a failed load', async () => {
 			mockFetchUserPreferences
 				.mockRejectedValueOnce(new Error('offline'))
 				.mockResolvedValue({ approvalMode: 'auto', approvalModesAvailable: true });
 
-			await store.ensurePreferences();
-			await store.ensurePreferences();
-			await store.ensurePreferences();
+			await store.fetchPreferences();
+			await store.fetchPreferencesAfterFailure();
+			await store.fetchPreferencesAfterFailure();
 
 			expect(mockFetchUserPreferences).toHaveBeenCalledTimes(2);
 			expect(store.approvalModesAvailable).toBe(true);
-		});
-
-		it('sends one request for loads that overlap', async () => {
-			mockFetchUserPreferences.mockResolvedValue({
-				approvalMode: 'auto',
-				approvalModesAvailable: true,
-			});
-
-			await Promise.all([store.fetchPreferences(), store.ensurePreferences()]);
-
-			expect(mockFetchUserPreferences).toHaveBeenCalledTimes(1);
 		});
 	});
 });

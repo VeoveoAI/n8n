@@ -181,12 +181,44 @@ These only run if specific files changed:
 | `packages/frontend/@n8n/storybook/**`, design-system, chat             | `release-storybook.yml` | master     |
 | `docs/backend/**`, `packages/@n8n/backend-docs-site/**`                | `release-docs-backend.yml` (PR preview, master deploys to n8n-backend-docs.pages.dev) | master     |
 | `docker/docker-bake.hcl`, `docker/images/n8n-base/Dockerfile`, `docker/images/n8n-base/Dockerfile.debian`, `.github/scripts/docker/base-debian-smoke-check.mjs`, `.github/scripts/docker/bake-inputs-changed.mjs` | `build-base-image.yml` (builds only the bases whose inputs changed; publishes on master only) | any        |
-| `docker/docker-bake.hcl`, `docker/images/node-pc/**`, `.github/scripts/docker/bake-inputs-changed.mjs` | `build-node-pc-image.yml` (builds pointer-compressed Node 26 as `n8nio/node-pc` and stock-configured Node 24 and 26 as `n8nio/node-patched` only when their own inputs changed; publishes from master only; a `workflow_dispatch` on master with `push: true` always builds and publishes all three variants) | any        |
+| `docker/docker-bake.hcl`, `docker/images/node-pc/**`, `.github/scripts/docker/bake-inputs-changed.mjs` | `build-node-pc-image.yml` (builds compiled `-dev` images for pointer-compressed Node 26 as `n8nio/node-pc` and stock-configured Node 24 and 26 as `n8nio/node-patched` only when their own inputs changed; independent of `RUNTIME_IMAGE`; publishes from master only; a `workflow_dispatch` on master with `push: true` always builds and publishes all three variants) | any        |
 | `**/package.json`, `**/turbo.json`                                     | `build-windows.yml`         | master     |
 | `packages/@n8n/ai-workflow-builder.ee/evaluations/programmatic/python/**` | `test-evals-python.yml`  | any        |
 | `packages/quality/efficiency/scale/benchmark/**`                       | `build-benchmark-image.yml` | master     |
 | `packages/@n8n/instance-ai/src/**`, `packages/@n8n/instance-ai/skills/**`, `packages/@n8n/instance-ai/knowledge-base/**`, `packages/@n8n/instance-ai/evaluations/**`, `packages/cli/src/modules/instance-ai/**`, `packages/core/src/execution-engine/eval-mock-helpers.ts`, `packages/@n8n/agents/src/**` | `ci-instance-ai-evals.yml` | on PR `opened` / `reopened` / `ready_for_review` |
 | `docker/get-n8n.sh`, `docker/get-n8n-compose.yml`, `docker/test-get-n8n.sh` | `test-get-n8n.yml`          | any        |
+
+### Pushes to an open PR
+
+A push to an open PR tests only the commits after the newest PR commit that
+passed `ci-pull-requests.yml`. `find-last-green-commit.mjs` finds that commit.
+`ci-filter` then uses the diff from that commit, not the whole PR, for the path
+filters, the test scoping and the E2E selection. On an incremental run, lint
+and typecheck compare the same commit with the PR head (`TURBO_SCM_BASE` and
+`TURBO_SCM_HEAD`), not with the merge commit, which also holds the base-branch
+changes since that commit. In all other runs, they compare the whole PR with
+the base branch, as before.
+
+`ci-filter` tests the whole PR when one of these is true:
+
+- The event is not a push to an open PR (`opened`, `reopened`, merge queue).
+- No earlier PR commit passed CI.
+- The earlier commit is not an ancestor of the head (force push or rebase).
+- The new commits include a merge, for example from master.
+- The merge base changed, for example because the PR now targets another branch.
+- The PR has the `force-full-ci` label. The script reads the label from the
+  API, so a "Re-run all jobs" after you add the label tests the whole PR.
+
+**Why:** a small fix, such as one line in a test, ran all E2E shards and DB
+legs again because an earlier commit had changed runtime code. The earlier
+commits passed CI against an older base branch. The merge queue runs the unit,
+integration and DB tests, lint and typecheck for the whole PR on the latest
+base branch, so that gap closes before the merge. The queue does not run E2E, so an
+E2E spec runs again only when the new commits select it.
+
+**Coverage:** an incremental run collects coverage only for the files that the
+new commits change. Codecov still calculates patch coverage over the whole PR,
+but for that push only the lines in those files have coverage data.
 
 ### On PR Review
 
@@ -261,9 +293,12 @@ survive. The run is skipped when `latest` already matches the lockfile; a
 |------------------------------------|----------------------------------------|--------|
 | PR dequeued (not merged or manual) | `util-notify-merge-queue-removal.yml`  | Writes one PR comment with the reason. Later removals update the same comment. |
 
-This workflow uses `pull_request_target`. Thus, it runs without approval on
-fork and bot PRs, and it has a write token on them. No step checks out or runs
-PR code. An edit to the comment does not send a new notification.
+This workflow uses `pull_request`, because GitHub does not start a
+`pull_request_target` run for the `dequeued` type. On PRs from external
+contributors and bots, a run waits for approval. On fork PRs, the token is
+read-only, so the comment step fails. The `concurrency` group keeps at most one
+pending run for each PR, so many approved runs update one comment. An edit to
+the comment does not send a new notification.
 
 ### Label Triggers
 
@@ -442,7 +477,7 @@ Run-workflow dropdown, which only a user with write access can pick.
 | `util-data-tooling.yml`     | SQLite/PostgreSQL export/import validation (manual)     |
 | `util-probe-registry.yml`   | Diagnose slow npm metadata fetches (temporary)          |
 | `sec-sync-bundle-branches.yml` | Sync both bundle branches on demand, including before a bundle cut |
-| `util-publish-api-schema.yml` | Re-publish the Public API spec of a release version (default `stable`) to Cloudflare Pages. The v2 pipeline does not call it. |
+| `util-publish-api-schema.yml` | Re-publish the Public API spec of a release version (default `stable`) to Cloudflare Pages. Also runs after each release that moves the `stable` tag |
 
 ---
 
@@ -475,6 +510,9 @@ release-publish.yml
     │                                 └──────────▶  security-trivy-scan-callable.yml
     └──────────────────────────▶  sbom-generation-callable.yml
 
+release-publish-post-release.yml
+    └──────────────────────────▶  util-publish-api-schema.yml  (when the stable tag moves)
+
 test-sbom-nightly.yml
     └──────────────────────────▶  sbom-validation-callable.yml
 
@@ -493,13 +531,17 @@ test-workflows-nightly.yml  (manual dispatch only — nightly schedule disabled,
 │                                                                            │
 │  STAGE 1: Create Release PR                                                │
 │  ───────────────────────────                                               │
-│  Trigger: Manual workflow_dispatch on 2.x                                   │
+│  Trigger: Manual workflow_dispatch                                         │
 │                                                                            │
 │  release-create-pr.yml                                                     │
-│  ├─ bump-versions.mjs ────────▶ Increment the patch version                │
+│  ├─ bump-versions.mjs ────────▶ Calculate X.Y.Z                            │
 │  ├─ update-changelog.mjs ─────▶ Generate CHANGELOG                         │
 │  └─ Create PR: release-pr/X.Y.Z → release/X.Y.Z                            │
 │                                                                            │
+│  Inputs:                                                                   │
+│  ├─ release-type: patch │ minor │ major │ experimental │ premajor          │
+│  ├─ base-branch: default master                                            │
+│  └─ prerelease: skip release channel and branch maintenance                │
 │                          │                                                 │
 │                          ▼                                                 │
 │  STAGE 2: CI Validation                                                    │
@@ -510,11 +552,11 @@ test-workflows-nightly.yml  (manual dispatch only — nightly schedule disabled,
 │                          ▼ [Merge PR]                                      │
 │  STAGE 3: Publish                                                          │
 │  ───────────────                                                           │
-│  release-publish.yml (triggered on merge to release/2.*)                   │
+│  release-publish.yml (triggered on merge to release/*)                     │
 │  ├─ publish-to-npm                                                         │
 │  │   ├─ trim-fe-packageJson.js ───▶ Strip devDeps                          │
 │  │   ├─ ensure-provenance-fields.mjs ───▶ Add license fields               │
-│  │   └─ npm publish (tag: release-v2)                                       │
+│  │   └─ npm publish (tag: rc or latest)                                    │
 │  ├─ publish-to-docker-hub ────────▶ docker-build-push.yml                  │
 │  │   ├─ Build the application once on amd64                                │
 │  │   ├─ Build/push images on native amd64 + arm64 runners                  │
@@ -527,33 +569,24 @@ test-workflows-nightly.yml  (manual dispatch only — nightly schedule disabled,
 │  └─ trigger-release-note (stable only)                                     │
 │                          │                                                 │
 │                          ▼                                                 │
-│  STAGE 4: v2 Tag Updates                                                    │
+│  STAGE 4: Channel Promotion (optional)                                     │
 │  ──────────────────────────────────────                                    │
-│  ├─ Move the Git v2 tag to the release commit                               │
-│  └─ Move the Docker 2 tags on Docker Hub and GHCR                          │
+│  Trigger: Manual release-push-to-channel.yml                               │
+│  ├─ beta ─────▶ npm tags: next, beta                                       │
+│  └─ stable ───▶ npm tags: latest, stable                                   │
 │                                                                            │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
-### v2 maintenance releases
+### npm `latest` promotion
 
-On Docker Hub and GHCR, `n8n:2` tracks the supported n8n v2 release. Use
-`runners:2` or `runners:2-distroless` for a matching task runner. Use an exact
-version tag if you do not want the image to change on the next pull.
-
-Run `release-create-pr.yml` on `2.x`. It increments only the patch number. The
-publish workflow checks the new version against the release commit's parent.
-It publishes to npm with the `release-v2` dist-tag, advances the Git `v2` tag
-and Docker `2` tags, and merges the release back into `2.x`. It does not change
-the global `latest`, `stable`, `beta`, or `next` tags.
-
-### Repairing v2 release tags
-
-Wait for active v2 publish runs to finish. If the Git `v2` tag is missing or
-points to an older release, run `release-update-pointer-tag.yml` on `2.x` with
-track `v2` and the current `n8n@2.x.y` release tag. To repair Docker `2` tags,
-re-run the v2 Docker tagging job from that release. It checks the Git `v2` tag
-before writing to either registry. Do not re-run an older release to repair tags.
+`release-set-stable-npm-packages-to-latest.yml` sets npm `latest` from the Git
+`stable` tag for public `@n8n/*` packages, `n8n-core`, `n8n-editor-ui`,
+`n8n-nodes-base`, and `n8n-workflow`. The three standalone packages
+`@n8n/create-node`, `@n8n/eslint-plugin-community-nodes`, and
+`@n8n/scan-community-package` follow npm `beta` when available and do not
+downgrade a newer `latest`. The channel promotion workflow manages `n8n@latest`
+separately.
 
 ### Release PR verification
 
@@ -562,11 +595,43 @@ When the selected ref contains `packages/quality/policy/code-health`,
 packages before it creates a release PR. It resolves the selected ref once.
 Verification, release preparation, and the release base branch use
 that commit SHA, even if the selected branch advances. Verification runs in blocking
-mode. A failure stops PR creation and auto-merge setup.
+mode. A failure stops PR creation and auto-merge setup. This gate also
+applies to patch, minor, and experimental releases that call this workflow.
 
 For older release refs without the verifier package, the verification job emits a
 notice and skips dependency verification, even in blocking mode. Release PR creation
 can continue without that check.
+
+### Standalone prereleases
+
+Set `prerelease: true` on `release-create-pr.yml` to publish a bare SemVer as a
+prerelease without moving the stable or beta release channels. This mode:
+
+- publishes public packages under the npm `rc` dist-tag;
+- publishes versioned Docker images without moving channel tags;
+- marks the GitHub release as a prerelease and populates cloud with the same
+  non-experimental payload as a normal minor or patch release;
+- skips pointer tag updates, backport label updates, release notifications, and
+  release-candidate branch maintenance; and
+- fast-forwards `3.x` to the release tag so the next minor version increments
+  from the released version.
+
+Standalone prereleases require `base-branch: 3.x`, a bare v3 version, and a
+`major`, `minor`, or `patch` release type. The release tag update shares a
+concurrency group with the master-to-`3.x` sync. The publish workflow verifies
+that the release descends from the current `3.x` branch before it publishes any
+artifacts. The final branch update fails unless `3.x` can move with a
+fast-forward. Do not merge or push other changes to `3.x` from release PR
+creation until the release tag returns to `3.x`.
+
+For the first v3 prerelease, use `base-branch: 3.x`, `release-type: major`, and
+`prerelease: true`. For later weekly prereleases, use `base-branch: 3.x`,
+`release-type: minor`, and `prerelease: true`.
+
+A major release marks every public package as dirty and increments every package
+by one major version. This gives parallel release lines separate npm version
+namespaces. Minor and patch releases continue to bump only changed packages and
+their dependents.
 
 ### Recovering a failed release
 
@@ -576,7 +641,7 @@ burned — npm versions are immutable. Recovery depends on how far it got:
 | Failure point | Recovery |
 |---|---|
 | Before `n8n` reached npm | **Re-run failed jobs** on the original run. Sub-packages publish before `n8n` and `pnpm publish -r` skips versions already on npm, so a retry is safe. |
-| After `n8n` reached npm | If the failed release commit is not in `2.x`, merge it into `2.x` first. Then dispatch **`release-recreate-failed-release.yml`** with `failed-version: X.Y.Z`. |
+| After `n8n` reached npm | Dispatch **`release-recreate-failed-release.yml`** with `failed-version: X.Y.Z`. |
 
 `release-recreate-failed-release.yml` checks out `release/X.Y.Z`, bumps only the
 root and `packages/cli` versions to `X.Y.(Z+1)`, pushes `release/X.Y.(Z+1)` from
@@ -603,6 +668,7 @@ out: `npm deprecate n8n@X.Y.Z "Failed release, use X.Y.(Z+1)"`.
 |-------------------------------------------|-----------------|------------------------------------------------|
 | `release-standalone-package.yml`           | Manual dispatch | Release individual packages (@n8n/codemirror-lang, @n8n/create-node, etc.) |
 | `release-publish-new-package.yml`         | Manual dispatch or workflow call | Publish an initial version if needed and configure npm trusted publishing for one package |
+| `release-create-patch-pr.yml`              | Manual dispatch | Open a patch release PR for one track          |
 | `release-recreate-failed-release.yml`      | Manual dispatch | Re-release a version whose publish failed after it reached npm |
 
 ---
@@ -633,7 +699,7 @@ Push to master
 ├─ unit-test (matrix: Node 24.22.2, 26.13.0)
 │   └─ Coverage only on 24.22.2
 ├─ lint
-├─ (performance: CodSpeed benchmarks, paused until the plugin supports Vitest 5)
+├─ performance (CodSpeed benchmarks)
 ├─ verify-single-instance-npm (advisory; packages changed by this push)
 └─ notify-on-failure (Slack #alerts-build)
 ```
@@ -662,7 +728,7 @@ Push to master
 | Monday 00:00              | `util-update-node-popularity.yml` | Node usage stats         |
 | Monday 02:00              | `test-e2e-coverage-weekly.yml`    | Weekly E2E coverage      |
 | Monday 06:00              | `test-link-check-weekly.yml`      | Broken links in `packages/` |
-| Mon–Tue every 2 hours at :15 | `ci-detect-new-packages.yml`   | Report unpublished npm packages in `#alerts-developer-platforms` and link the package setup workflow |
+| Monday every 2 hours at :15 | `ci-detect-new-packages.yml`   | Report unpublished npm packages in `#alerts-developer-platforms` and link the package setup workflow |
 | Wednesday 04:00           | `util-update-get-n8n-versions.yml` | get-n8n stable versions |
 | Saturday 22:00            | `test-evals-ai.yml`               | AI workflow evals        |
 | 1st of month 04:00        | `util-refresh-cubic-schema.yml`   | Refresh vendored cubic schema |
@@ -751,6 +817,8 @@ once new-disk retention works.
 inputs:
   script:        # path of the module, relative to the repository root
   github-token:  # token for the Octokit client, also exported as GITHUB_TOKEN
+outputs:
+  result:        # the string that main() returns, empty when it returns nothing
 ```
 
 Runs one `.github/scripts` module through `actions/github-script`. That action
@@ -860,6 +928,7 @@ Scripts in `.github/scripts/`:
 | `resolve-pnpm-version.mjs` | Publish the pinned pnpm version and its executable cache key | `setup-nodejs` action |
 | `nightly-sbom-context.mjs` | Resolve the source SHA and image tag for nightly SBOM validation | `test-sbom-nightly.yml` |
 | `db-test-matrix.mjs`    | DB test matrix from `postgres-versions.json` | `ci-pull-requests.yml` |
+| `find-last-green-commit.mjs` | Newest PR commit that passed the current workflow, for incremental PR runs | `ci-pull-requests.yml` |
 | `quality/check-cubic-config.mjs` | Validate `cubic.yaml` against the vendored cubic schema; enforce its silent agent/character limits. `--refresh` re-pulls the schema | `test-workflow-scripts-reusable.yml`, `util-refresh-cubic-schema.yml` |
 | `glob.mjs`              | Builtin-only glob matcher for changed-file paths (`**`, `*`, dot segments) | `quality/check-pr-size.mjs` |
 | `probe-registry.mjs`    | Registry path throughput probe (temporary) | `util-probe-registry.yml` |
@@ -1245,17 +1314,18 @@ cosign verify-attestation --type openvex \
 
 Embargoed security work happens in `n8n-io/n8n-private`. `sec-sync-public-to-private.yml`
 runs hourly there (and on `workflow_dispatch` with `force` for conflict recovery),
-mirroring public `master`, `2.x`, and `1.x` into private with `--force-with-lease`.
-It skips a branch when private is ahead, ignoring `chore: Bundle`
+mirroring public `master` and `1.x` into private with `reset --hard` +
+`--force-with-lease` — skipping a branch when private is ahead, ignoring `chore: Bundle`
 commits when judging "ahead". A skipped branch, or a hard failure, is reported to
 `#alerts-build`: a non-`chore: Bundle` commit on private `master`/`1.x` leaves the mirror
 stuck every hour until it is removed or a `force` dispatch overwrites it. Fixes are never
-committed to private release branches directly. For v2, `ci-restrict-private-merges.yml`
-requires PRs into private `2.x` to come from `bundle/2.x`. Only merges into `bundle/3.x`
-start automated backports. They go directly to `bundle/2.x` and `bundle/1.x`.
-Once `bundle/2.x` merges into private `2.x` as a `chore: Bundle/*` PR,
-`sec-publish-fix.yml` cherry-picks that commit onto a fresh branch and opens a PR
-against public `2.x`. The bundle PR **must use squash merge** — the publish step is a bare
+committed to private `master`/`1.x` directly: `ci-restrict-private-merges.yml` requires
+PRs into them to come from the long-lived integration
+branches `bundle/2.x` and `bundle/1.x` (a `bundle/2.x` merge is
+backported to `bundle/1.x` by `util-backport-bundle.yml`). Once a bundle branch is merged
+into private `master`/`1.x` as a `chore: Bundle/*` PR, `sec-publish-fix.yml` /
+`sec-publish-fix-1x.yml` cherry-pick that commit onto a fresh branch in the public repo and
+open the PR there. That PR **must stay a single-parent squash** — the publish step is a bare
 `git cherry-pick` of `HEAD`, which aborts on a merge commit. A `chore: Bundle/*` PR whose
 *Required Checks* go red holds back every fix batched into it, so `ci-pull-requests.yml`
 posts to `#alerts-build` when that gate fails on a PR opened *from* `bundle/2.x` or
@@ -1268,7 +1338,7 @@ bundle branch via
 Every push is verified to carry exactly the tree a merge of the two sides would produce (`git
 merge-tree`); a mismatch, or a conflict marker, fails the run instead of pushing.
 
-**A bundle branch is only ever built on published history.** The sync fetches `master`, `2.x`, or `1.x`
+**A bundle branch is only ever built on published history.** The sync fetches `master` or `1.x`
 directly from `https://github.com/n8n-io/n8n.git`. It creates a missing bundle branch at that
 exact public SHA and merges that public SHA into an existing bundle branch. It never reads the
 private base branch. This matters because the `chore: Bundle/*` squash on private `master` is
@@ -1278,9 +1348,8 @@ the bundle branch is deleted. The next bundle branch must not inherit the replac
 Deleting a bundle branch takes its open PRs with it: GitHub moves each one onto the deleted
 branch's own base, and re-creating the branch does not move them back. The next nightly or manual
 sync re-creates the branch and then calls
-[`sec-sync-retarget-prs.yml`](workflows/sec-sync-retarget-prs.yml) on private `master`.
-It moves open PRs from `master`, `2.x`, and `1.x` to `bundle/3.x`, `bundle/2.x`, and
-`bundle/1.x`, respectively. It skips a bundle
+[`sec-sync-retarget-prs.yml`](workflows/sec-sync-retarget-prs.yml), which moves every open PR
+on `master` onto `bundle/2.x` and every one on `1.x` onto `bundle/1.x`. It skips a bundle
 branch that does not exist, and skips PRs whose *head* is `bundle/*` — those are the
 `chore: Bundle/*` cut PRs, which target the base on purpose. GitHub does not allow the base
 of a PR in a stack to change, so the workflow also skips those PRs. It is also dispatchable
@@ -1319,6 +1388,12 @@ keep the vulnerability out of public branch names, commits, and test description
 ## Slack Notifications
 
 All workflows post via `.github/scripts/slack/notify.mjs` — a direct `fetch` to `chat.postMessage` that exits non-zero on any Slack error. No third-party action; no silent swallowing.
+
+`release-schedule-patch-prs.yml` sends one alert to `#alerts-build` if any patch
+track fails, including a nested npm-install closure check. The alert includes
+the workflow name and run URL. It applies to manual `workflow_dispatch` runs
+while the cron trigger is disabled. Successful runs, no-change skips, and runs
+with only cancellations send no alert.
 
 ```yaml
 notify-on-failure:

@@ -139,7 +139,7 @@ function submitApproval(resumeData: ApprovalResume) {
 @use '@n8n/design-system/css/mixins/motion';
 
 .row .activityButton {
-	--n8n-ai-activity-step--padding: var(--spacing--2xs);
+	--ai-activity-step--padding: var(--spacing--2xs);
 	--button--color--background-hover: var(--background--hover);
 	--button--color--background-active: var(--background--active);
 }
@@ -148,7 +148,7 @@ function submitApproval(resumeData: ApprovalResume) {
 	display: flex;
 	flex-direction: column;
 	width: 100%;
-	--n8n-ai-activity-step--color: var(--text-color--subtle);
+	--ai-activity-step--color: var(--text-color--subtle);
 }
 
 .header {
@@ -199,11 +199,11 @@ function submitApproval(resumeData: ApprovalResume) {
 }
 
 .failed {
-	--n8n-ai-activity-step--color: var(--color--text--danger);
+	--ai-activity-step--color: var(--color--text--danger);
 }
 
 .cancelled {
-	--n8n-ai-activity-step--color: var(--text-color--disabled);
+	--ai-activity-step--color: var(--text-color--disabled);
 }
 
 .cancelledIcon {

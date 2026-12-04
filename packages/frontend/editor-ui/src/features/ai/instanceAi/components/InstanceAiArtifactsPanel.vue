@@ -243,18 +243,13 @@ async function dismissContext(key: string) {
 				<div :class="$style.artifactList">
 					<div v-if="project" :class="[$style.artifactRow]">
 						<span :class="$style.artifactIconWrap">
-							<ProjectIcon
-								:icon="project.icon"
-								size="small"
-								border-less
-								:class="$style.projectIcon"
-							/>
+							<ProjectIcon :icon="project.icon" size="small" border-less />
 						</span>
 						<span :class="$style.artifactName">{{ project.name }}</span>
 					</div>
 					<div
 						v-else
-						:class="[$style.artifactRow, $style.artifactRowSkeleton]"
+						:class="$style.artifactRow"
 						data-test-id="instance-ai-artifacts-project-loading"
 					>
 						<span :class="[$style.artifactIconWrap, $style.iconSkeleton]">
@@ -529,19 +524,11 @@ async function dismissContext(key: string) {
 	}
 }
 
-// One icon width for all rows, so the icons and the names line up. The wider project
-// icon box centers on the same axis as the other icons.
 .artifactIconWrap {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	flex-shrink: 0;
-	width: var(--spacing--sm);
-}
-
-// Keeps the project row as tall as the artifact rows.
-.artifactIconWrap .projectIcon {
-	height: var(--spacing--sm);
 }
 
 .artifactIcon {
@@ -559,10 +546,10 @@ async function dismissContext(key: string) {
 	min-width: 0;
 }
 
-/* Same footprint as the resolved project row: the 16px icon slot and one text line */
+/* Same footprint as the resolved project row (small ProjectIcon + one text line) */
 .iconSkeleton {
-	width: var(--spacing--sm);
-	height: var(--spacing--sm);
+	width: var(--spacing--lg);
+	height: var(--spacing--lg);
 }
 
 .nameSkeleton {
@@ -571,7 +558,7 @@ async function dismissContext(key: string) {
 	height: var(--font-size--sm);
 }
 
-/* A loading row is as tall as a loaded one: one text line at its line height, plus the row padding (border-box) */
+/* Artifact rows are shorter: one text line at its line height, plus the row padding (border-box) */
 .artifactRowSkeleton {
 	min-height: calc(var(--font-size--sm) * var(--line-height--lg) + 2 * var(--spacing--2xs));
 }

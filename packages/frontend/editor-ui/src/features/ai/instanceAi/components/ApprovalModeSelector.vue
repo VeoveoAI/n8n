@@ -32,9 +32,9 @@ const telemetry = useTelemetry();
 const open = ref(false);
 const { isTooltipDisabled } = useMenuTriggerTooltip(open);
 
-// Without loaded preferences the selector stays hidden, so each new composer loads them.
+// A failed load hides the selector, so each new composer asks again.
 onMounted(() => {
-	void settingsStore.ensurePreferences();
+	void settingsStore.fetchPreferencesAfterFailure();
 });
 
 const items = computed<ModeItem[]>(() => [

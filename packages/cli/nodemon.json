@@ -2,6 +2,5 @@
 	"ignore": ["**/*.spec.ts", ".git", "node_modules"],
 	"watch": ["dist"],
 	"exec": "npm start",
-	"env": { "NODE_ENV": "development" },
 	"ext": "js"
 }
