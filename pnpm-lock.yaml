@@ -1365,7 +1365,7 @@ importers:
     devDependencies:
       '@modelcontextprotocol/node':
         specifier: 'catalog:'
-        version: 2.0.0(@modelcontextprotocol/server@2.4.0)(hono@4.13.11)
+        version: 2.1.0(@modelcontextprotocol/server@2.4.0)(hono@4.13.11)
       '@modelcontextprotocol/sdk':
         specifier: 'catalog:'
         version: 1.32.0(supports-color@8.1.1)(zod@3.25.76)
