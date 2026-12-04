@@ -193,14 +193,14 @@ export function combineRuntimeSkillSources(
 	const combined: RuntimeSkillSource = {
 		...source,
 		registry: mergeRegistry(source.registry),
-		loadSkill: async (skillId, anchor) =>
+		loadSkill: async (skillId) =>
 			addedIds.has(skillId)
-				? await added.loadSkill(skillId, anchor)
-				: await source.loadSkill(skillId, anchor),
-		loadFile: async (skillId, filePath) =>
+				? await added.loadSkill(skillId)
+				: await source.loadSkill(skillId),
+		loadFile: async (skillId, filePath, onError) =>
 			addedIds.has(skillId)
-				? ((await added.loadFile?.(skillId, filePath)) ?? null)
-				: ((await source.loadFile?.(skillId, filePath)) ?? null),
+				? ((await added.loadFile?.(skillId, filePath, onError)) ?? null)
+				: ((await source.loadFile?.(skillId, filePath, onError)) ?? null),
 		getLoadError: (skillId) =>
 			addedIds.has(skillId) ? added.getLoadError?.(skillId) : source.getLoadError?.(skillId),
 	};

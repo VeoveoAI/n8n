@@ -75,9 +75,15 @@ export async function createMcpRuntimeSkillSource(
 	const entriesById = new Map(registryEntries.map((entry) => [entry.id, entry]));
 	const loadErrors = new Map<string, RuntimeSkillLoadError>();
 
-	const failed = (id: string, error: unknown) => {
+	const failed = (
+		id: string,
+		error: unknown,
+		onError?: (error: RuntimeSkillLoadError) => void,
+	) => {
 		// A server that cannot answer now may answer on a later turn.
-		loadErrors.set(id, { message: errorMessage(error), retryable: true });
+		const detail = { message: errorMessage(error), retryable: true };
+		loadErrors.set(id, detail);
+		onError?.(detail);
 		return null;
 	};
 
@@ -108,7 +114,7 @@ export async function createMcpRuntimeSkillSource(
 				return failed(skillId, error);
 			}
 		},
-		loadFile: async (skillId, filePath) => {
+		loadFile: async (skillId, filePath, onError) => {
 			const skill = skills.get(skillId);
 			if (!skill) return null;
 			try {
@@ -127,7 +133,7 @@ export async function createMcpRuntimeSkillSource(
 					...(listedFile ? { sha256: listedFile.digest.replace(/^sha256:/, '') } : {}),
 				};
 			} catch (error) {
-				return failed(skillId, error);
+				return failed(skillId, error, onError);
 			}
 		},
 		getLoadError: (skillId) => loadErrors.get(skillId),

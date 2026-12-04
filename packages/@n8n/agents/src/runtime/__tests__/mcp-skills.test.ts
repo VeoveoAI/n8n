@@ -211,6 +211,35 @@ describe('MCP skill source', () => {
 		]);
 	});
 
+	it('keeps concurrent file errors local through both combined source routes', async () => {
+		const pending = new Map<string, (error: Error) => void>();
+		const remote = fakeSkills([watch], texts).skills;
+		remote.read = async (_skill, ref) =>
+			await new Promise<McpSkillFile>((_resolve, reject) => pending.set(ref!, reject));
+		const added = await createMcpRuntimeSkillSource([{ name: 'remote', skills: remote }]);
+		const base = createRuntimeSkillSource([
+			{ id: 'host', name: 'host', description: 'Host guidance', instructions: 'Host text.' },
+		]);
+		base.loadFile = async (_id, _path, onError) => {
+			onError?.({ message: 'host failure', retryable: true });
+			return null;
+		};
+		const combined = combineRuntimeSkillSources(base, added);
+		const first = vi.fn();
+		const second = vi.fn();
+		const host = vi.fn();
+		const id = added.registry.skills[0].id;
+		const firstRead = combined.loadFile!(id, 'references/first.md', first);
+		const secondRead = combined.loadFile!(id, 'references/second.md', second);
+		pending.get('references/second.md')!(new Error('second failure'));
+		pending.get('references/first.md')!(new Error('first failure'));
+		expect(await Promise.all([firstRead, secondRead])).toEqual([null, null]);
+		expect(first).toHaveBeenCalledExactlyOnceWith({ message: 'first failure', retryable: true });
+		expect(second).toHaveBeenCalledExactlyOnceWith({ message: 'second failure', retryable: true });
+		expect(await combined.loadFile!('host', 'references/read.md', host)).toBeNull();
+		expect(host).toHaveBeenCalledExactlyOnceWith({ message: 'host failure', retryable: true });
+	});
+
 	it('joins a host source without shadowing its skills by id or name', async () => {
 		const host = createRuntimeSkillSource([
 			{ id: 'watch', name: 'watch', description: 'The host skill', instructions: 'Host text.' },
