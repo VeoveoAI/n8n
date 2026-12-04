@@ -251,11 +251,16 @@ export class McpClientManager {
 			mcpRead,
 			mcpWrite,
 		}: Pick<InstanceAiPermissions, 'mcpRead' | 'mcpWrite'> = DEFAULT_INSTANCE_AI_PERMISSIONS,
+		{ enforceAdminPermissions = false }: McpRegularToolsOptions = {},
 	): Promise<{ skills?: RuntimeSkillSource; instructions: McpServerInstructions[] }> {
 		const safeConfigs = getSafeMcpServers(configs, logger, 'external MCP');
 		if (safeConfigs.length === 0) return { instructions: [] };
 		const client = this.clientsByKey.get(
-			mcpConfigCacheKey(safeConfigs, { categories: { read: mcpRead, write: mcpWrite } }),
+			mcpConfigCacheKey(
+				safeConfigs,
+				{ categories: { read: mcpRead, write: mcpWrite } },
+				enforceAdminPermissions,
+			),
 		);
 		if (!client) return { instructions: [] };
 		const skills = await client.skillSource({

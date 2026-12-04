@@ -610,6 +610,7 @@ describe('createInstanceAgent', () => {
 			modelId: 'test-model',
 			context: {
 				runLabel: 'mcp-skills-test',
+				enforceAdminMcpPermissions: true,
 				browserUseState: undefined,
 				licenseHints: undefined,
 				localMcpServer: undefined,
@@ -618,6 +619,13 @@ describe('createInstanceAgent', () => {
 			memoryConfig: {},
 			mcpManager,
 		} as never);
+
+		expect(mcpManager.getSkillsAndInstructions).toHaveBeenCalledWith(
+			[],
+			undefined,
+			undefined,
+			{ enforceAdminPermissions: true },
+		);
 
 		const attached = mockAgentInstances[0]?.skills.mock.calls[0]?.[0] as typeof baseSkills;
 		// The MCP skill named like a host skill is left out; the other joins with its origin.

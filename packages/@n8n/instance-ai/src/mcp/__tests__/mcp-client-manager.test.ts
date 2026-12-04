@@ -240,6 +240,31 @@ describe('McpClientManager', () => {
 
 			expect(mockedMcpClient).toHaveBeenCalledTimes(2);
 		});
+
+		it('reads skills and instructions from the same admin-permission client as tools', async () => {
+			const manager = new McpClientManager();
+			const permissions = { mcpRead: 'always_allow', mcpWrite: 'require_approval' } as const;
+			for (const mode of ['default', 'enforced']) {
+				mockedMcpClient.mockImplementationOnce(() => ({
+					listTools: vi.fn().mockResolvedValue([]),
+					getConnectionFailures: vi.fn().mockReturnValue([]),
+					skillSource: vi.fn().mockResolvedValue(undefined),
+					instructions: vi.fn().mockReturnValue([{ server: 'crm', instructions: mode }]),
+				}));
+				await manager.getRegularTools([userServer], mockLogger, permissions, {
+					enforceAdminPermissions: mode === 'enforced',
+				});
+			}
+			for (const mode of ['enforced', 'default']) {
+				const result = await manager.getSkillsAndInstructions(
+					[userServer],
+					mockLogger,
+					permissions,
+					{ enforceAdminPermissions: mode === 'enforced' },
+				);
+				expect(result.instructions).toEqual([{ server: 'crm', instructions: mode }]);
+			}
+		});
 	});
 
 	describe('SSRF policy (opt-in)', () => {

@@ -153,7 +153,9 @@ export async function createInstanceAgent(
 	// The servers' MCP skills join the turn's skill catalog as a third source, after the
 	// Assistant's own skills and the agents module's builder skills, which they never shadow.
 	const { skills: mcpSkills, instructions: mcpInstructions } =
-		await mcpManager.getSkillsAndInstructions(mcpServers, context.logger, context.permissions);
+		await mcpManager.getSkillsAndInstructions(mcpServers, context.logger, context.permissions, {
+			enforceAdminPermissions: context.enforceAdminMcpPermissions === true,
+		});
 	const browserCredentialSetup = context.browserCredentialSetup;
 	const rawLocalMcpTools = context.localMcpServer
 		? createToolsFromLocalMcpServer({
