@@ -53,7 +53,9 @@ export interface ApprovalConfig {
 	approvalNotice?: string;
 	/** Set false when each call needs a separate decision. */
 	allowSessionApproval?: boolean;
-	needsApprovalFn?: (args: unknown) => Promise<boolean> | boolean;
+	needsApprovalFn?: (args: unknown, ctx: ToolContext) => Promise<boolean> | boolean;
+	/** The session grant to record and check. Defaults to the tool name. */
+	grantKey?: (args: unknown) => string;
 }
 
 function emitToolExecutionStart(
@@ -133,7 +135,9 @@ export function wrapToolForApproval(tool: BuiltTool, config: ApprovalConfig): Bu
 			if (resumingInnerTool) {
 				return await originalHandler(input, interruptCtx);
 			}
-			const grantKey = JSON.stringify(['tool', currentTool.name]);
+			const grantKey = config.grantKey
+				? config.grantKey(input)
+				: JSON.stringify(['tool', currentTool.name]);
 			const approvalContext = interruptCtx.approvalContext;
 			if (interruptCtx.resumeData === undefined) {
 				if (config.allowSessionApproval !== false && approvalContext?.approvedKeys.has(grantKey)) {
@@ -144,7 +148,7 @@ export function wrapToolForApproval(tool: BuiltTool, config: ApprovalConfig): Bu
 				}
 				let needs = config.requireApproval ?? false;
 				if (!needs && config.needsApprovalFn) {
-					needs = await config.needsApprovalFn(input);
+					needs = await config.needsApprovalFn(input, interruptCtx);
 				}
 				if (needs) {
 					const displayName = getToolApprovalDisplayName(currentTool);

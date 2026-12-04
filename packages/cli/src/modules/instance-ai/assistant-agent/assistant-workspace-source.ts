@@ -16,6 +16,7 @@ import { AiService } from '@/services/ai.service';
 
 import { InstanceAiSettingsService } from '../instance-ai-settings.service';
 import { InstanceAiSandboxService } from '../sandbox';
+import { buildThreadScopedSandboxUuid } from '../sandbox/instance-ai-sandbox.service';
 
 /**
  * The Assistant sandbox of one turn. Getting the lease does not start the
@@ -76,7 +77,14 @@ export class AssistantSandboxWorkspaceSource
 		const config = await this.sandboxService.resolveSandboxConfig(user);
 		if (!config.enabled) return undefined;
 		this.activeTurns.set(threadId, randomUUID());
-		return { config, threadId, user };
+		return {
+			config:
+				config.provider === 'n8n-sandbox'
+					? { ...config, id: buildThreadScopedSandboxUuid(threadId, 'assistant') }
+					: config,
+			threadId,
+			user,
+		};
 	}
 
 	async release({ threadId }: SystemAgentWorkspaceScope): Promise<void> {

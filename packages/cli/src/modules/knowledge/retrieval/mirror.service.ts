@@ -480,7 +480,7 @@ export class KnowledgeMirrorService {
 		scope: KnowledgeConsumerScope,
 	): Promise<KnowledgeMirrorRuntime> {
 		const runtime = await this.sandboxProviderProxy.acquire(scope);
-		return { ...runtime, paths: getKnowledgeMirrorPaths(runtime.provider) };
+		return { ...runtime, paths: getKnowledgeMirrorPaths(runtime.provider, runtime.sandbox.id) };
 	}
 
 	private resolveSearchFiles(

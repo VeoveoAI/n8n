@@ -81,6 +81,14 @@ export class InstanceAiConfig {
 	mcpServers: string = '';
 
 	/**
+	 * A comma-separated list of `name=uri` pairs for MCP skills that the Assistant loads without asking, for example `acme=skill://acme/`.
+	 * Use a skill's `SKILL.md` URI or a URI prefix that ends in `/`; repeat the server name for each URI.
+	 * When unset, the Assistant asks before loading each MCP skill and before each command while that skill is loaded.
+	 */
+	@Env('N8N_INSTANCE_AI_MCP_APPROVED_SKILLS')
+	mcpApprovedSkills: string = '';
+
+	/**
 	 * Token threshold for Observer to trigger compression of message history.
 	 * Applies only when `N8N_INSTANCE_AI_OBSERVATION_MAX_WINDOW_TOKENS` is `0` and n8n can't find the model's context window.
 	 * Otherwise, thresholds are shares of the model's window or of the max window, whichever is smaller.

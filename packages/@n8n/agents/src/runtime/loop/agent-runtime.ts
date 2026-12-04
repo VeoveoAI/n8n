@@ -289,6 +289,7 @@ export class AgentRuntime {
 			tokenCounter,
 			...(config.workspaceFilesystem ? { workspaceFilesystem: config.workspaceFilesystem } : {}),
 			...(config.toolCallInterceptor ? { toolCallInterceptor: config.toolCallInterceptor } : {}),
+			activeSkillIds: () => [...detectLoadedSkills(this.loopList?.llmVisibleMessages() ?? [])],
 		});
 		this.modelCost = config.modelCost;
 		this.currentState = {

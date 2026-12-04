@@ -147,6 +147,7 @@ function createToolContext(
 		toolCallId,
 		toolName: builtTool.name,
 		runId: executionContext.runId,
+		...(executionContext.activeSkillIds ? { activeSkillIds: executionContext.activeSkillIds } : {}),
 		persistence: executionContext.persistence,
 		emitEvent: executionContext.emitEvent,
 		abortSignal: executionContext.abortSignal,

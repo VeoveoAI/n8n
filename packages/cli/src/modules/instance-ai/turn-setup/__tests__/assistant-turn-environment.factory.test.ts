@@ -14,6 +14,7 @@ import {
 import { mock } from 'vitest-mock-extended';
 
 import type { InstanceAiAdapterService } from '../../instance-ai.adapter.service';
+import { buildThreadScopedSandboxUuid } from '../../sandbox/instance-ai-sandbox.service';
 import { QuotaExhaustedStreamError } from '../assistant-credits';
 import { AssistantTurnEnvironmentFactory } from '../assistant-turn-environment.factory';
 import { AssistantTurnOverrides } from '../assistant-turn-overrides';
@@ -375,6 +376,46 @@ describe('AssistantTurnEnvironmentFactory', () => {
 				expect(orchestrationContext.workspaceRoot).toBe('/home/user/workspace');
 			},
 		);
+
+		it("gives the prompt the thread's sandbox home under N8N_SANDBOX_SERVICE_HOMES", async () => {
+			vi.stubEnv('N8N_SANDBOX_SERVICE_HOMES', '/sandbox/n8n/.sandboxes');
+			try {
+				const { factory, fields } = createSetupFactory();
+				fields.settingsService.getSandboxStatus.mockReturnValue({
+					workflowBuilderAvailable: true,
+				});
+				const runtime = createRuntime();
+				runtime.sandbox.resolveConfig = vi.fn(
+					async () => ({ enabled: true, provider: 'n8n-sandbox' }) as unknown as SandboxConfig,
+				);
+
+				const { context } = await factory.create(params, runtime);
+
+				const root = `/sandbox/n8n/.sandboxes/${buildThreadScopedSandboxUuid(params.threadId)}/workspace`;
+				expect(context.workspaceRoot).toBe(root);
+			} finally {
+				vi.unstubAllEnvs();
+			}
+		});
+
+		it('uses the explicit Assistant sandbox id for its prompt home', async () => {
+			vi.stubEnv('N8N_SANDBOX_SERVICE_HOMES', '/sandbox/n8n/.sandboxes');
+			try {
+				const { factory, fields } = createSetupFactory();
+				fields.settingsService.getSandboxStatus.mockReturnValue({ workflowBuilderAvailable: true });
+				const runtime = createRuntime();
+				const scopedParams = { ...params, threadId: '11111111-1111-4111-8111-111111111111' };
+				const id = buildThreadScopedSandboxUuid(scopedParams.threadId, 'assistant');
+				runtime.sandbox.resolveConfig = vi.fn(async () => ({
+					enabled: true, provider: 'n8n-sandbox', id,
+				}) as SandboxConfig);
+				const { context } = await factory.create(scopedParams, runtime);
+				expect(context.workspaceRoot).toBe(`/sandbox/n8n/.sandboxes/${id}/workspace`);
+				expect(id).not.toBe(buildThreadScopedSandboxUuid(scopedParams.threadId));
+			} finally {
+				vi.unstubAllEnvs();
+			}
+		});
 
 		it('uses the workflow task coordinator directly when the runtime does not sync tasks', async () => {
 			const { factory } = createSetupFactory();

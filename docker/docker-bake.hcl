@@ -26,7 +26,7 @@ variable "BUILDER_IMAGE" {
   default = "node:26.13.0-alpine3.24@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216"
 }
 variable "DEBIAN_BUILDER_IMAGE" {
-  default = "node:26.13.0-trixie-slim@sha256:5adad64f9a1fca2d51972caa65983634c8a774eb300d72b20f7f2a0f60368072"
+  default = "node:26.13.1-trixie@sha256:e18c3ccdf7d71619990b0e85639f506e2028a95410999cab24cc373cbd10e0ac"
 }
 
 # Published by build-base-image.yml on master.
@@ -34,7 +34,7 @@ variable "RUNTIME_IMAGE" {
   default = "n8nio/base:26.13.0-c86615646b167060211ad428f021f59099b62284@sha256:02079402e2a7f33a41e8bf8943a2f6a08b45fd7a749abafaa20ef44bf4b6fd76"
 }
 variable "DEBIAN_RUNTIME_IMAGE" {
-  default = "n8nio/base:26.13.0-debian-b23a3454e958998b052277c130ee6f9f027427f0@sha256:cbdcf28cd718a9a3c8490cd2ee80dd61869e19e3a663ab0f7b762eb5e7ee2f4a"
+  default = "n8nio/base:26.13.1-debian-5a2083cbed85fb0715f7adbf1b8f855848057f29@sha256:56b695a47c5df1d7b8e8670142b344bea582a8841a9cdda0281d2bb51b95ec03"
 }
 
 # Published by build-node-pc-image.yml on master. The n8n image compiles native

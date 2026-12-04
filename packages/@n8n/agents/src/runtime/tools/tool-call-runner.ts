@@ -468,6 +468,7 @@ export class ToolCallRunner {
 						return await executeTool(input, builtTool, resumeData, resolvedTelemetry, toolCallId, {
 							runId,
 							persistence,
+							...(this.deps.activeSkillIds ? { activeSkillIds: this.deps.activeSkillIds } : {}),
 							emitEvent: (event) => this.eventBus.emit(event),
 							abortSignal,
 							executionCounter,

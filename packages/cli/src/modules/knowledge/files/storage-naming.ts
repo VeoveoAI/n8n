@@ -11,8 +11,11 @@ export interface KnowledgeMirrorPaths {
 	stagingDir: string;
 }
 
-export function getKnowledgeMirrorPaths(provider: SandboxProvider): KnowledgeMirrorPaths {
-	const home = path.dirname(getPromptWorkspaceRoot(provider));
+export function getKnowledgeMirrorPaths(
+	provider: SandboxProvider,
+	sandboxId?: string,
+): KnowledgeMirrorPaths {
+	const home = path.dirname(getPromptWorkspaceRoot(provider, sandboxId));
 	const mirrorDir = `${home}/knowledge-mirror`;
 	return {
 		filesDir: `${mirrorDir}/files`,

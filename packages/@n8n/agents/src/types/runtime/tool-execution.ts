@@ -144,6 +144,7 @@ export interface ProcessToolCallParams extends ToolCallIdentity {
 }
 
 export interface ToolCallExecutorDeps {
+	activeSkillIds?: () => readonly string[];
 	telemetry: RuntimeTelemetry;
 	eventBus: AgentEventBus;
 	/** Effective tool-call concurrency (default 1 = sequential). */

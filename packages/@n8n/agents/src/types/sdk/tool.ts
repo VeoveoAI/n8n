@@ -26,6 +26,8 @@ export interface ToolSuspendOptions {
 }
 
 export interface ToolExecutionContext {
+	/** The ids of the skills active in this run, at the moment of the call. */
+	activeSkillIds?: () => readonly string[];
 	/** Agent run ID for the current execution. */
 	runId?: string;
 	/**
@@ -67,6 +69,7 @@ export interface ToolExecutionContext {
 }
 
 export interface ToolContext {
+	activeSkillIds?: ToolExecutionContext['activeSkillIds'];
 	/** AI SDK tool call ID for the current local tool execution. */
 	toolCallId?: string;
 	/** Exact model-facing name of the tool being executed. */
@@ -112,6 +115,7 @@ export type ToolCallInterceptor = (
 ) => Promise<unknown>;
 
 export interface InterruptibleToolContext<S = unknown, R = unknown> {
+	activeSkillIds?: ToolExecutionContext['activeSkillIds'];
 	/**
 	 * Suspend execution and send a payload to the consumer.
 	 * Must be used with `return await` — the branded return type signals
